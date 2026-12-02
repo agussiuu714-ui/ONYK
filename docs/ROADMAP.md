@@ -1,0 +1,246 @@
+# ONYK Roadmap
+
+ONYK is built in small, runnable milestones. A phase is not complete until the app still builds,
+tests pass, the launch smoke test succeeds and the feature is visible or usable in the UI.
+
+The current milestone is **Phase 1/2 — Stable Foundation + Control Surface (`v0.1`)**.
+
+## Build sequence
+
+| Phase | Name | Target | Status |
+| --- | --- | --- | --- |
+| 01 | Stable Foundation | `v0.1` | Done |
+| 02 | Control Surface | `v0.1` | Active |
+| 03 | Neural Chat | `v0.2` | Next |
+| 04 | Hybrid AI | `v0.3` | Planned |
+| 05 | Voice Link | `v0.4` | Planned |
+| 06 | Operator | `v0.5` | Planned |
+| 07 | Persistent Memory | `v0.6` | Planned |
+| 08 | Automation Engine | `v0.7` | Planned |
+| 09 | Web Intelligence | `v0.8` | Planned |
+| 10 | Deep Integrations | `v0.9+` | Planned |
+
+Statuses in the application UI are intentional: Phase 1 is marked done because its guarantees are
+real, while Phase 2 remains active because the control surface will keep evolving as later phases
+plug into it.
+
+---
+
+## Phase 01 — Stable Foundation
+
+**Goal:** a desktop shell that can be trusted before intelligence is added.
+
+**Accepted when:**
+
+- The Electron main process starts a single application instance and focuses it on a second launch.
+- Startup state failures are logged and recovered with safe defaults.
+- The renderer has `contextIsolation`, `sandbox` and no Node.js access.
+- IPC validates sender window, main frame and origin.
+- Settings and window bounds survive restarts and monitor changes.
+- Logs rotate and redact common credential patterns.
+- A smoke test can prove the real app launches and capture a screenshot.
+
+**Delivered in `v0.1`.**
+
+## Phase 02 — Control Surface
+
+**Goal:** establish the ONYK identity as a dark command centre built around a living core.
+
+**Accepted when:**
+
+- Windowed, maximized and fullscreen modes behave consistently.
+- The dark sci-fi design system, cyan accents and futuristic typography are applied everywhere.
+- The animated canvas core, HUD labels, resonance strip and boot sequence work.
+- CPU, memory, uptime, display count and Ollama availability are real samples, not mock data.
+- The command deck filters and executes actual Phase 1 commands.
+- Settings, diagnostics, build sequence and activity feed render without console errors.
+- Reduced-motion preferences are respected by CSS and the canvas.
+- `npm run smoke` exits `0` on a clean machine.
+
+**Delivered in `v0.1` as the active shell; refinement continues alongside later phases.**
+
+### Phase 1 command vocabulary
+
+| Command | Result |
+| --- | --- |
+| `status` | Show a live system report |
+| `settings` / `config` | Open System Config |
+| `fullscreen` | Toggle fullscreen |
+| `roadmap` / `help` | Open the build sequence |
+| `diagnostics` | Copy a credential-free support report |
+| `logs` | Open the log folder |
+| `data` | Open the ONYK data folder |
+
+Free text is not sent anywhere. Until Phase 3, the deck clearly reports that neural chat has not
+been implemented yet. That honesty is a deliberate product decision.
+
+## Phase 03 — Neural Chat
+
+**Goal:** the first real intelligence loop, with streaming and durable history.
+
+**Planned deliverables:**
+
+- Streaming text conversations in the ONYK UI.
+- Conversation history with explicit new/delete session controls.
+- Context window management, stop, retry and regenerate.
+- Provider-neutral conversation records.
+- Hooks for model and provider selection without losing the thread.
+
+**Acceptance criteria:**
+
+- A reply appears incrementally, not only after completion.
+- Stop cancels the active request and leaves the partial message intact.
+- Reloading the app restores history.
+- Switching provider in Phase 4 preserves the same conversation.
+- No key or raw request body is written to logs or diagnostics.
+
+## Phase 04 — Hybrid AI
+
+**Goal:** one brain, many runtimes. Local by default, cloud when chosen.
+
+**Planned deliverables:**
+
+- Provider adapter interface in the main process:
+  `listModels`, `validateCredentials`, `streamChat`, `cancel`.
+- Ollama adapter with model discovery and health monitoring.
+- OpenAI-compatible adapter for online providers.
+- Encrypted credential storage using Electron `safeStorage`.
+- Provider switching, model configuration, auto-detection and connection status.
+- Context preserved across provider changes.
+
+**Acceptance criteria:**
+
+- The renderer never receives credentials; it only sees provider metadata and status.
+- An offline provider is visibly offline and does not block a healthy local provider.
+- Switching from local to cloud mid-conversation keeps the same context.
+- Invalid credentials produce a clear, actionable error without leaking the value.
+- Adapter tests mock HTTP and cover streaming, cancellation and failures.
+
+## Phase 05 — Voice Link
+
+**Goal:** hands-free conversation with an explicit, visible listening state.
+
+**Planned deliverables:**
+
+- Push-to-talk and wake-word activation.
+- Speech-to-text with local-first routing where practical.
+- Spoken responses with mute and output-device controls.
+- Live waveform integration into the AI core.
+- Microphone consent, device selection and clear listening indicators.
+
+**Acceptance criteria:**
+
+- The microphone is never accessed without a deliberate user action.
+- Listening, processing and speaking states are always visible.
+- Push-to-talk release stops capture reliably.
+- Permissions can be revoked from settings.
+- Wake word can be disabled completely.
+
+## Phase 06 — Operator
+
+**Goal:** authorized computer actions with confirmation for anything sensitive.
+
+**Planned deliverables:**
+
+- Launch approved applications and dev environments.
+- Find files inside explicitly authorized folders.
+- Hardware, process and session monitoring.
+- Confirmation gates with exact targets and one-time tokens.
+- Complete audit log of requests, decisions and outcomes.
+
+**Acceptance criteria:**
+
+- No arbitrary shell command is exposed to the renderer.
+- Read operations are limited to allowed paths; writes require explicit consent.
+- Sensitive actions show what will happen before main process execution.
+- Every operator action has an audit entry visible to the user.
+- Denied actions leave no side effects.
+
+## Phase 07 — Persistent Memory
+
+**Goal:** continuity that the user can inspect, correct and forget.
+
+**Planned deliverables:**
+
+- Long-term memory store with local-first retrieval.
+- User-visible memory review, edit and deletion.
+- Project and preference context.
+- Retention controls and export.
+
+**Acceptance criteria:**
+
+- Remembering something is explicit or clearly surfaced, never invisible.
+- Every memory has source, timestamp and confidence.
+- A remembered item can be deleted permanently.
+- Memory does not silently override the current conversation.
+- Export produces a readable format without credentials.
+
+## Phase 08 — Automation Engine
+
+**Goal:** approved workflows that run on time, on events or on request.
+
+**Planned deliverables:**
+
+- Schedules, triggers and condition chains.
+- Reviewable automation definitions rather than generated code.
+- Dry-run mode with resolved targets and no side effects.
+- Run history, retry policy and failure recovery.
+
+**Acceptance criteria:**
+
+- Every automation can be inspected before it is enabled.
+- Dry run resolves all steps without mutating the machine.
+- Scheduled work runs in the main process, even when the panel is closed.
+- Failures are recorded with actionable detail.
+- Disabling an automation stops future runs immediately.
+
+## Phase 09 — Web Intelligence
+
+**Goal:** current information with sources, not confident guesses.
+
+**Planned deliverables:**
+
+- Search and page retrieval inside explicit boundaries.
+- Citations and source previews.
+- Cached results and offline fallbacks.
+- Clear separation between model knowledge and fetched evidence.
+
+**Acceptance criteria:**
+
+- Answers derived from the web cite reachable sources.
+- Fetching a page cannot execute scripts inside the app renderer.
+- Blocked domains and navigation attempts are logged.
+- Cached evidence is labelled with retrieval time.
+
+## Phase 10 — Deep Integrations
+
+**Goal:** connect the working environment without losing control.
+
+**Planned deliverables:**
+
+- Calendar, email and task connectors.
+- Editor and development-tool bridges.
+- Extensible plugin surface.
+- Least-privilege permission model.
+
+**Acceptance criteria:**
+
+- Each connector declares the minimum permissions it needs.
+- Connecting a service is explicit and revocable.
+- Plugins run through the same validated bridge as built-in features.
+- No integration can bypass confirmation gates or audit logging.
+- The full app still passes build, test and smoke gates after each connector is added.
+
+## Release discipline
+
+Before any version is called complete:
+
+1. `npm run typecheck`
+2. `npm test`
+3. `npm run build`
+4. `npm run smoke`
+5. Inspect `artifacts/onyk-smoke.png` and `artifacts/smoke-result.json`.
+6. For user-facing releases, `npm run dist:win` and manually install the NSIS build.
+
+Phase 1 deliberately has no mock data in the UI. If a capability is not live, the interface says so.
+That rule applies to every later milestone.

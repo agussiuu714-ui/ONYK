@@ -1,0 +1,57 @@
+:root {
+  --bg-0: #020409;
+  --bg-1: #050a12;
+  --bg-2: #071019;
+  --bg-3: #0a1622;
+  --panel: rgba(7, 16, 25, 0.82);
+  --panel-strong: rgba(8, 20, 31, 0.94);
+  --line: rgba(126, 190, 220, 0.13);
+  --line-strong: rgba(126, 190, 220, 0.26);
+  --line-accent: rgba(var(--accent-rgb), 0.42);
+
+  --text-0: #eefaff;
+  --text-1: #b9d4e2;
+  --text-2: #7f9cab;
+  --text-3: #56707e;
+
+  --accent: #34e7ff;
+  --accent-rgb: 52, 231, 255;
+  --accent-soft: rgba(52, 231, 255, 0.12);
+  --blue: #2b7fff;
+  --blue-rgb: 43, 127, 255;
+  --violet: #9d6eff;
+  --warn: #ffc857;
+  --warn-rgb: 255, 200, 87;
+  --danger: #ff5c7a;
+  --danger-rgb: 255, 92, 122;
+  --ok: #50f0b0;
+  --ok-rgb: 80, 240, 176;
+
+  --font-display: 'Bahnschrift', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  --font-body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Consolas', 'SFMono-Regular', monospace;
+
+  --titlebar-h: 46px;
+  --statusbar-h: 27px;
+  --nav-w: 234px;
+  --rail-w: 326px;
+  --radius: 4px;
+  --shadow-panel: 0 18px 50px rgba(0, 0, 0, 0.42);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root[data-accent='azure'] {
+  --accent: #2b7fff;
+  --accent-rgb: 43, 127, 255;
+  --accent-soft: rgba(43, 127, 255, 0.13);
+  --blue: #34e7ff;
+  --blue-rgb: 52, 231, 255;
+}
+
+:root[data-accent='violet'] {
+  --accent: #9d6eff;
+  --accent-rgb: 157, 110, 255;
+  --accent-soft: rgba(157, 110, 255, 0.14);
+  --blue: #5c9dff;
+  --blue-rgb: 92, 157, 255;
+}

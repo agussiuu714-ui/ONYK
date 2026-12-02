@@ -1,0 +1,142 @@
+import fs from 'node:fs'
+import { join } from 'node:path'
+import { app, type BrowserWindow } from 'electron'
+import type { Logger } from './logger'
+
+interface ConsoleIssue {
+  level: 'info' | 'warning' | 'error' | 'debug'
+  message: string
+  source: string
+}
+
+interface RendererProbe {
+  bridge: boolean
+  bridgeKeys: string[]
+  ready: boolean
+  booting: boolean
+  title: string
+  url: string
+  hasCoreCanvas: boolean
+  fatalError: boolean
+  bootError: string | null
+  bodyPreview: string
+}
+
+const READY_TIMEOUT_MS = 22_000
+const HARD_TIMEOUT_MS = 45_000
+
+/**
+ * Launch check used by `npm run smoke`. It boots the packaged renderer, waits
+ * for the real UI to settle, captures a screenshot, and fails if the secure
+ * bridge, core canvas or console are unhealthy.
+ */
+export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir: string): void {
+  fs.mkdirSync(outputDir, { recursive: true })
+  const screenshotPath = join(outputDir, 'onyk-smoke.png')
+  const resultPath = join(outputDir, 'smoke-result.json')
+  const issues: ConsoleIssue[] = []
+  let finished = false
+
+  window.webContents.on('console-message', (details) => {
+    if (details.level !== 'info' && details.level !== 'debug') {
+      issues.push({
+        level: details.level,
+        message: details.message,
+        source: details.sourceId
+      })
+    }
+  })
+
+  const finish = (result: Record<string, unknown>, code: number): void => {
+    if (finished) return
+    finished = true
+    clearTimeout(hardTimeout)
+    try {
+      fs.writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8')
+    } catch (error) {
+      logger.error('Smoke result could not be written', error)
+    }
+    logger.info('Smoke test finished', { ok: code === 0, screenshotPath })
+    app.exit(code)
+  }
+
+  const hardTimeout = setTimeout(() => {
+    finish({ ok: false, error: 'Smoke test timed out', issues }, 1)
+  }, HARD_TIMEOUT_MS)
+
+  const inspect = (): Promise<RendererProbe> =>
+    window.webContents.executeJavaScript(`(() => ({
+      bridge: typeof window.onyk === 'object' && window.onyk !== null,
+      bridgeKeys: window.onyk ? Object.keys(window.onyk) : [],
+      ready: document.documentElement.dataset.onykReady === 'true',
+      booting: Boolean(document.querySelector('.boot')),
+      title: document.title,
+      url: location.href,
+      hasCoreCanvas: Boolean(document.querySelector('canvas[data-core-canvas]')),
+      fatalError: Boolean(document.querySelector('[data-fatal-error]')),
+      bootError: document.querySelector('.boot__error')?.textContent ?? null,
+      bodyPreview: (document.body.innerText || '').slice(0, 4000)
+    }))()`) as Promise<RendererProbe>
+
+  const capture = async (probe: RendererProbe): Promise<void> => {
+    const image = await window.webContents.capturePage()
+    fs.writeFileSync(screenshotPath, image.toPNG())
+
+    const errorIssues = issues.filter((issue) => issue.level === 'error')
+    const ok =
+      probe.bridge &&
+      probe.ready &&
+      !probe.booting &&
+      probe.hasCoreCanvas &&
+      !probe.fatalError &&
+      errorIssues.length === 0
+
+    finish(
+      {
+        ok,
+        capturedAt: new Date().toISOString(),
+        screenshot: screenshotPath,
+        probe,
+        issues
+      },
+      ok ? 0 : 1
+    )
+  }
+
+  const deadline = Date.now() + READY_TIMEOUT_MS
+
+  const attempt = async (): Promise<void> => {
+    if (finished) return
+
+    try {
+      const probe = await inspect()
+      const settled = probe.ready && !probe.booting
+
+      if (!settled && Date.now() < deadline) {
+        setTimeout(() => void attempt(), 500)
+        return
+      }
+
+      await capture(probe)
+    } catch (error) {
+      finish(
+        {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          issues
+        },
+        1
+      )
+    }
+  }
+
+  const start = (): void => {
+    setTimeout(() => void attempt(), 900)
+  }
+
+  if (window.webContents.isLoadingMainFrame()) {
+    window.webContents.once('did-finish-load', start)
+  } else {
+    start()
+  }
+}
