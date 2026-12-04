@@ -6,6 +6,7 @@ import { listProviderInfo, probeProvider } from './providers'
 import type { SettingsStore } from './settings-store'
 
 const MAX_KEY_LENGTH = 512
+const EMBEDDING_MODEL_PATTERN = /embed|bge|gte|e5-/i
 
 /**
  * Owns provider metadata and credential operations. Only metadata is returned
@@ -42,9 +43,10 @@ export class ProviderService {
 
   async refresh(): Promise<AiProviderInfo[]> {
     const settings = this.settings.get()
-    const results = await Promise.all(
+    const probed = await Promise.all(
       PROVIDER_IDS.map((id) => probeProvider(settings, id, this.vault.get(id)))
     )
+    const results = probed.map((result) => this.adoptOllamaModel(result))
 
     for (const result of results) {
       this.cache.set(result.id, result)
@@ -54,9 +56,37 @@ export class ProviderService {
   }
 
   async refreshOne(id: ProviderId): Promise<AiProviderInfo> {
-    const result = await probeProvider(this.settings.get(), id, this.vault.get(id))
+    const result = this.adoptOllamaModel(
+      await probeProvider(this.settings.get(), id, this.vault.get(id))
+    )
     this.cache.set(id, result)
     return result
+  }
+
+  /**
+   * Ollama ships with no models, and the default model may not be installed.
+   * When the configured model is missing, point ONYK at an installed chat
+   * model instead of letting the first message fail with "model not found".
+   */
+  private adoptOllamaModel(info: AiProviderInfo): AiProviderInfo {
+    if (info.id !== 'ollama' || info.status !== 'ready' || info.models.length === 0) {
+      return info
+    }
+
+    const configured = this.settings.get().ai.ollamaModel
+    if (info.models.includes(configured)) return info
+
+    const chatModels = info.models.filter((model) => !EMBEDDING_MODEL_PATTERN.test(model))
+    const model = chatModels[0] ?? info.models[0]
+
+    try {
+      this.settings.update({ ai: { ollamaModel: model } })
+      this.logger.info('Selected an installed Ollama model', { model, configured })
+      return { ...info, model }
+    } catch (error) {
+      this.logger.warn('Could not persist the detected Ollama model', error)
+      return info
+    }
   }
 
   async test(id: ProviderId): Promise<AiProviderInfo> {

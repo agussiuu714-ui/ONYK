@@ -77,10 +77,23 @@ then open **Neural Chat** and type a message. No key is needed for a local compa
 | `npm run build` | Typecheck, then build main, preload and renderer |
 | `npm start` | Preview the production build |
 | `npm run typecheck` | TypeScript only, no emit |
-| `npm test` | Run unit tests once |
+| `npm test` | Run unit tests once (live integration tests are skipped) |
 | `npm run test:watch` | Watch unit tests |
 | `npm run smoke` | Build, launch with an isolated profile, verify the UI, screenshot, exit |
 | `npm run dist:win` | Build and create an NSIS installer in `release/` |
+
+### Live Ollama test
+
+The network adapters are covered by mocked tests. To verify a real local runtime end to end:
+
+```powershell
+$env:ONYK_LIVE_OLLAMA='1'
+npm test
+```
+
+The test probes `http://127.0.0.1:11434`, requires at least one installed model and streams a real
+reply through ONYK's Ollama adapter. Override the endpoint or model with `ONYK_LIVE_OLLAMA_URL` and
+`ONYK_LIVE_OLLAMA_MODEL`. Without `ONYK_LIVE_OLLAMA=1` the test is skipped.
 
 ### Smoke test
 
@@ -148,7 +161,9 @@ electron-builder.yml
 
 **Ollama says offline.** Start Ollama (`ollama serve`) and confirm
 `http://127.0.0.1:11434/api/tags` responds. Check the endpoint in **Providers**, then press
-**Test**. A model that is not installed can be pulled with `ollama pull llama3.2`.
+**Test**. When the configured model is missing but other models are installed, ONYK selects an
+installed chat model automatically. Pull a new model with `ollama pull qwen2.5:1.5b`, then press
+**Scan all** and choose it in the model field.
 
 **DeepSeek says "needs key".** Open **Providers → DeepSeek**, paste the key and save. The key is
 encrypted immediately and is only used by the main process. Use `deepseek-chat` or

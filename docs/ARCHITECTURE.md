@@ -231,6 +231,7 @@ are serialised explicitly instead of relying on `JSON.stringify(error)`.
 | --- | --- |
 | Pure logic | Vitest: settings merge/recovery, secret redaction, window geometry, URL normalisation |
 | Providers | Mocked HTTP: Ollama NDJSON, OpenAI SSE, single completion, auth errors, abort |
+| Live runtime | Opt-in `ONYK_LIVE_OLLAMA=1 npm test`: probes a real Ollama instance and streams a reply |
 | Chat | Mocked HTTP: streaming, context, retry, cancellation, failure persistence, missing key |
 | Storage | Encrypted vault, ciphertext non-disclosure, conversation round-trip, quarantine |
 | Compile | `tsc --noEmit` across main, preload, renderer and tests |
@@ -243,7 +244,9 @@ Later phases add permission/consent tests, operator audit tests and automation d
 ## Known limits at Phase 3/4
 
 - Voice, memory, web access, computer operation and automation are not implemented yet.
-- Ollama probing is read-only and only checks reachability, version and installed models.
+- Ollama probing is read-only and only checks reachability, version and installed models. When the
+  configured model is not installed, the first installed chat model is adopted so the next message
+  does not fail with “model not found”.
 - The custom endpoint is OpenAI-compatible; provider-specific APIs need their own adapter.
 - Cloud requests return provider errors as readable text, but ONYK does not retry automatically.
 - Launch-at-login is only applied in packaged builds, so development does not register Electron as
