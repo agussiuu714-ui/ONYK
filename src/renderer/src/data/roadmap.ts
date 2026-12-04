@@ -36,7 +36,7 @@ export const BUILD_PHASES: BuildPhase[] = [
       'Real system telemetry and local-runtime awareness',
       'Command deck, settings and build-sequence panels'
     ],
-    status: 'active',
+    status: 'done',
     target: 'v0.1'
   },
   {
@@ -50,7 +50,7 @@ export const BUILD_PHASES: BuildPhase[] = [
       'Stop, retry and regenerate controls',
       'Model and provider selection hooks'
     ],
-    status: 'next',
+    status: 'done',
     target: 'v0.2'
   },
   {
@@ -64,7 +64,7 @@ export const BUILD_PHASES: BuildPhase[] = [
       'Encrypted credential vault in the main process',
       'Provider switching without losing conversation context'
     ],
-    status: 'planned',
+    status: 'done',
     target: 'v0.3'
   },
   {
@@ -78,7 +78,7 @@ export const BUILD_PHASES: BuildPhase[] = [
       'Live audio waveform visualisation',
       'Microphone consent and device selection'
     ],
-    status: 'planned',
+    status: 'next',
     target: 'v0.4'
   },
   {
@@ -154,10 +154,12 @@ export const BUILD_PHASES: BuildPhase[] = [
 ]
 
 export const ONLINE_NOW = [
-  'Windowed, maximized and fullscreen control',
-  'Secure context-isolated desktop bridge',
-  'Persistent settings and window geometry',
-  'Live CPU, memory and display telemetry',
+  'Streaming neural chat with durable local history',
+  'Hybrid routing across Ollama, DeepSeek and custom endpoints',
+  'Encrypted provider credentials in the main process',
+  'Provider and model switching without losing context',
   'Automatic local Ollama detection',
+  'Secure context-isolated desktop bridge',
+  'Live CPU, memory and display telemetry',
   'Diagnostics export and rolling logs'
 ]

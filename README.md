@@ -7,9 +7,9 @@ dashboard. It starts with a stable, secure control surface, then adds intelligen
 phases: neural chat, hybrid local/cloud providers, voice, computer operation, memory, automation
 and web intelligence.
 
-> **Current status: Phase 1 — Stable Foundation / Control Surface.**
-> The desktop shell, secure bridge, persistence, telemetry, local-runtime detection, command deck
-> and settings all work. Natural-language chat is intentionally not part of this phase.
+> **Current status: Phase 3/4 — Neural Chat + Hybrid AI.**
+> The stable desktop shell is intact, and it now runs real streaming conversations across Ollama,
+> DeepSeek and any OpenAI-compatible endpoint. Keys stay encrypted in the main process.
 
 ## What actually works
 
@@ -22,15 +22,19 @@ and web intelligence.
 - Live CPU, memory, uptime and display telemetry from the operating system.
 - Automatic Ollama detection (`/api/version`, `/api/tags`) with status, latency and model list.
 - Animated canvas AI core, HUD panels, boot sequence and reduced-motion support.
-- Command deck with real actions: `status`, `settings`, `fullscreen`, `roadmap`, `diagnostics`,
-  `logs`, `data`.
-- Settings for accent, motion, boot sequence, always-on-top, launch-at-login and Ollama endpoint.
+- Command deck with real actions: `status`, `chat`, `providers`, `settings`, `fullscreen`,
+  `roadmap`, `diagnostics`, `logs`, `data`. Free text opens Neural Chat.
+- Streaming neural chat with persistent local history, stop, retry and provider/model switching.
+- Hybrid routing across Ollama, DeepSeek and custom OpenAI-compatible endpoints.
+- Connection status, model discovery and a per-provider connection test.
+- Provider keys encrypted with Windows DPAPI via Electron `safeStorage`; never sent to the renderer.
+- Settings for accent, motion, boot sequence, always-on-top, launch-at-login and AI endpoints.
 - Credential-free diagnostics export to the clipboard.
 - Automated launch smoke test with screenshot and machine-readable result.
 - Production build and NSIS packaging configuration.
 
-Phase 1 does **not** pretend to be an AI yet. Typing free text into the deck says so honestly and
-points to the next milestone.
+Typing free text into the command deck now sends it to Neural Chat. Provider health is reported
+honestly: an offline runtime is marked offline and never silently substituted.
 
 ## Stack
 
@@ -54,7 +58,7 @@ Requirements:
 - Windows 10/11 (the primary target; Electron code is cross-platform where practical)
 - Node.js 22 or newer
 - npm 10 or newer
-- Optional: [Ollama](https://ollama.com) for local model detection
+- Optional: [Ollama](https://ollama.com) for local models, or a DeepSeek / OpenAI-compatible key for cloud models
 
 ```powershell
 npm install
@@ -62,7 +66,8 @@ npm run dev
 ```
 
 The first launch runs the boot sequence, creates the settings file and starts sampling telemetry.
-Ollama is optional; when it is offline the core stays in standby and the UI says so.
+Ollama is optional. Use the **Providers** view to add a key, change an endpoint or test a connection,
+then open **Neural Chat** and type a message. No key is needed for a local compatible endpoint.
 
 ## Commands
 
@@ -84,8 +89,9 @@ Ollama is optional; when it is offline the core stays in standby and the UI says
 1. Builds the production app.
 2. Launches Electron with `--smoke-test` and a temporary `userData` directory.
 3. Waits for the secure bridge, core canvas and settled UI.
-4. Fails on renderer console errors.
-5. Writes `artifacts/onyk-smoke.png` and `artifacts/smoke-result.json`.
+4. Opens Neural Chat and Providers, checks both render, then fails on renderer console errors.
+5. Writes `artifacts/onyk-smoke.png`, `onyk-smoke-chat.png`, `onyk-smoke-providers.png` and
+   `artifacts/smoke-result.json`.
 6. Exits `0` on success, `1` on failure.
 
 It is safe to run while a normal ONYK instance is open: smoke mode skips the single-instance lock.
@@ -96,8 +102,10 @@ ONYK uses Electron's per-user data directory (normally `%APPDATA%\ONYK` on Windo
 
 | Path | Contents |
 | --- | --- |
-| `settings.json` | Appearance, window, startup and Ollama settings |
+| `settings.json` | Appearance, window, startup and AI endpoint settings |
 | `window-state.json` | Last window bounds and maximized state |
+| `conversations.json` | Local chat history, quarantined on corruption |
+| `credentials.json` | Encrypted provider keys (ciphertext only) |
 | `logs/main.log` | Rolling, redacted application log |
 | `logs/main.log.1` … `.3` | Rotated archives |
 
@@ -111,11 +119,13 @@ ONYK is closed.
 - No Node.js or Electron APIs exposed to page code. Only a small typed bridge is exposed.
 - Every IPC handler validates the sender window, main frame and origin.
 - Production CSP is enforced by response header and build-time meta tag.
-- All browser permission requests are denied in Phase 1 (camera, microphone, notifications, etc.).
+- All browser permission requests are denied (camera, microphone, notifications, etc.).
 - Navigation away from the app, new windows, webviews and downloads are blocked.
-- API credentials are never sent to the renderer and are not stored in Phase 1.
+- Provider credentials stay in the main process, encrypted with Electron `safeStorage` (Windows
+  DPAPI). The renderer receives only provider metadata, status and a boolean key-configured flag.
+- API keys are never logged, included in diagnostics or returned across IPC.
 - Logs redact common API-key and bearer-token patterns.
-- Diagnostics explicitly exclude credentials.
+- Chat history is local-only until you choose a cloud provider; the active route is always visible.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full boundary model.
 
@@ -123,10 +133,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full boundary model.
 
 ```text
 src/
-  main/          Electron main process, IPC, persistence, telemetry, Ollama probe
+  main/          Electron main process, IPC, persistence, telemetry, providers, chat
   preload/       Narrow typed context bridge
-  renderer/      React control surface, canvas core, styles, settings UI
-  shared/        IPC channels, settings schema, shared types, CSP
+  renderer/      React control surface, canvas core, chat, providers, styles, settings UI
+  shared/        IPC channels, AI/chat contracts, settings schema, shared types, CSP
 docs/
   ARCHITECTURE.md
   ROADMAP.md
@@ -137,8 +147,16 @@ electron-builder.yml
 ## Troubleshooting
 
 **Ollama says offline.** Start Ollama (`ollama serve`) and confirm
-`http://127.0.0.1:11434/api/tags` responds. The endpoint can be changed in System Config. ONYK only
-performs read-only GET probes in Phase 1.
+`http://127.0.0.1:11434/api/tags` responds. Check the endpoint in **Providers**, then press
+**Test**. A model that is not installed can be pulled with `ollama pull llama3.2`.
+
+**DeepSeek says "needs key".** Open **Providers → DeepSeek**, paste the key and save. The key is
+encrypted immediately and is only used by the main process. Use `deepseek-chat` or
+`deepseek-reasoner`, or enter a custom endpoint under **Custom endpoint** if the service is
+OpenAI-compatible.
+
+**A cloud provider times out.** Verify the base URL, internet access and the selected model. ONYK
+reports the provider error without printing the key; connection tests make one small metadata call.
 
 **The Electron binary is missing after reinstalling dependencies.** The npm install script may be
 skipped by managed npm policies. Run it explicitly:
@@ -159,9 +177,8 @@ check `main.log`. No secrets are written to diagnostics.
 
 ## Roadmap
 
-Phase 1 is the foundation. Phase 2 turns the control surface into a living system; Phase 3 adds
-neural chat; later phases add hybrid providers, voice, Windows operation, memory, automation, web
-intelligence and deep integrations.
+Phases 1–4 are delivered: stable foundation, control surface, neural chat and hybrid AI. Next is
+voice, followed by computer operation, memory, automation, web intelligence and deep integrations.
 
 The complete sequence, acceptance criteria and security notes are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

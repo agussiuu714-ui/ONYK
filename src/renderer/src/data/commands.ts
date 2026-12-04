@@ -10,6 +10,20 @@ export interface CommandDefinition {
 
 export const COMMANDS: CommandDefinition[] = [
   {
+    id: 'chat',
+    label: 'Open neural chat',
+    hint: 'Ask ONYK anything with a persistent conversation',
+    keywords: ['chat', 'ask', 'neural', 'talk', 'message'],
+    icon: 'chat'
+  },
+  {
+    id: 'providers',
+    label: 'AI providers',
+    hint: 'Configure Ollama, DeepSeek or a custom endpoint',
+    keywords: ['providers', 'provider', 'api', 'model', 'ollama', 'deepseek'],
+    icon: 'providers'
+  },
+  {
     id: 'status',
     label: 'Runtime status',
     hint: 'Summarise the current core and system state',

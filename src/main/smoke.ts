@@ -23,7 +23,13 @@ interface RendererProbe {
 }
 
 const READY_TIMEOUT_MS = 22_000
-const HARD_TIMEOUT_MS = 45_000
+const HARD_TIMEOUT_MS = 60_000
+
+interface ViewCheck {
+  chat: boolean
+  providers: boolean
+  providerCards: number
+}
 
 /**
  * Launch check used by `npm run smoke`. It boots the packaged renderer, waits
@@ -33,6 +39,8 @@ const HARD_TIMEOUT_MS = 45_000
 export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir: string): void {
   fs.mkdirSync(outputDir, { recursive: true })
   const screenshotPath = join(outputDir, 'onyk-smoke.png')
+  const chatScreenshotPath = join(outputDir, 'onyk-smoke-chat.png')
+  const providersScreenshotPath = join(outputDir, 'onyk-smoke-providers.png')
   const resultPath = join(outputDir, 'smoke-result.json')
   const issues: ConsoleIssue[] = []
   let finished = false
@@ -78,9 +86,54 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
       bodyPreview: (document.body.innerText || '').slice(0, 4000)
     }))()`) as Promise<RendererProbe>
 
-  const capture = async (probe: RendererProbe): Promise<void> => {
+  const saveScreenshot = async (file: string): Promise<void> => {
     const image = await window.webContents.capturePage()
-    fs.writeFileSync(screenshotPath, image.toPNG())
+    fs.writeFileSync(file, image.toPNG())
+  }
+
+  const clickNav = (label: string): Promise<boolean> =>
+    window.webContents.executeJavaScript(`(() => {
+      const items = Array.from(document.querySelectorAll('.nav-item'));
+      const target = items.find((item) => (item.textContent || '').includes(${JSON.stringify(label)}));
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`) as Promise<boolean>
+
+  const waitForSelector = (selector: string, timeoutMs = 5000): Promise<boolean> =>
+    window.webContents.executeJavaScript(`new Promise((resolve) => {
+      const deadline = Date.now() + ${timeoutMs};
+      const tick = () => {
+        if (document.querySelector(${JSON.stringify(selector)})) return resolve(true);
+        if (Date.now() > deadline) return resolve(false);
+        setTimeout(tick, 80);
+      };
+      tick();
+    })`) as Promise<boolean>
+
+  const checkViews = async (): Promise<ViewCheck> => {
+    const chatClicked = await clickNav('Neural Chat')
+    const chat = chatClicked && (await waitForSelector('.chat'))
+    if (chat) await waitForSelector('.chat__composer')
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await saveScreenshot(chatScreenshotPath)
+
+    const providersClicked = await clickNav('Providers')
+    const providers = providersClicked && (await waitForSelector('.providers'))
+    if (providers) await waitForSelector('.provider-card')
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await saveScreenshot(providersScreenshotPath)
+
+    const providerCards = (await window.webContents.executeJavaScript(
+      `document.querySelectorAll('.provider-card').length`
+    )) as number
+
+    return { chat, providers, providerCards }
+  }
+
+  const capture = async (probe: RendererProbe): Promise<void> => {
+    await saveScreenshot(screenshotPath)
+    const views = await checkViews()
 
     const errorIssues = issues.filter((issue) => issue.level === 'error')
     const ok =
@@ -89,14 +142,22 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
       !probe.booting &&
       probe.hasCoreCanvas &&
       !probe.fatalError &&
+      views.chat &&
+      views.providers &&
+      views.providerCards === 3 &&
       errorIssues.length === 0
 
     finish(
       {
         ok,
         capturedAt: new Date().toISOString(),
-        screenshot: screenshotPath,
+        screenshots: {
+          deck: screenshotPath,
+          chat: chatScreenshotPath,
+          providers: providersScreenshotPath
+        },
         probe,
+        views,
         issues
       },
       ok ? 0 : 1

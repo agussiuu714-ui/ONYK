@@ -53,3 +53,15 @@ export function percent(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.min(100, Math.max(0, Math.round(value)))
 }
+
+export function formatRelativeTime(timestamp: number, now = Date.now()): string {
+  const diff = Math.max(0, now - timestamp)
+  const minutes = Math.floor(diff / 60_000)
+  if (minutes < 1) return 'JUST NOW'
+  if (minutes < 60) return `${minutes}M AGO`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}H AGO`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}D AGO`
+  return formatDate(new Date(timestamp))
+}

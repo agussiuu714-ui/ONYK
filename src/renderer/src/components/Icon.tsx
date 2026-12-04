@@ -30,6 +30,12 @@ export type IconName =
   | 'power'
   | 'alert'
   | 'info'
+  | 'send'
+  | 'stop'
+  | 'plus'
+  | 'trash'
+  | 'lock'
+  | 'key'
 
 interface IconProps {
   name: IconName
@@ -225,6 +231,38 @@ function paths(name: IconName): ReactNode {
         <>
           <circle cx="12" cy="12" r="8" />
           <path d="M12 11v5M12 8.2v.1" />
+        </>
+      )
+    case 'send':
+      return (
+        <>
+          <path d="m4 12 16-7-7 16-2.4-6.6L4 12Z" />
+          <path d="m10.6 14.4 3.4-3.4" opacity="0.7" />
+        </>
+      )
+    case 'stop':
+      return <rect x="6" y="6" width="12" height="12" rx="1.6" />
+    case 'plus':
+      return <path d="M12 5v14M5 12h14" />
+    case 'trash':
+      return (
+        <>
+          <path d="M4 7h16M9 7V4.5h6V7M6 7l1 13h10l1-13" />
+          <path d="M10 11v5M14 11v5" opacity="0.65" />
+        </>
+      )
+    case 'lock':
+      return (
+        <>
+          <rect x="5" y="10.5" width="14" height="9.5" rx="1.8" />
+          <path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" />
+        </>
+      )
+    case 'key':
+      return (
+        <>
+          <circle cx="8" cy="12" r="3.5" />
+          <path d="M11.5 12H21M17 12v3M20 12v2" />
         </>
       )
   }

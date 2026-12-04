@@ -1,4 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type {
+  AiProviderInfo,
+  ChatConversation,
+  ChatConversationSummary,
+  ChatEvent,
+  ChatRetryInput,
+  ChatSendInput,
+  ChatStartResult,
+  ProviderId
+} from '../shared/ai'
 import { IPC } from '../shared/channels'
 import type { Settings, SettingsPatch } from '../shared/settings'
 import type {
@@ -49,6 +59,26 @@ const api: OnykApi = {
   system: {
     getStatus: () => ipcRenderer.invoke(IPC.systemStatus) as Promise<SystemStatus>,
     probeOllama: () => ipcRenderer.invoke(IPC.ollamaProbe) as Promise<OllamaStatus>
+  },
+  ai: {
+    listProviders: () => ipcRenderer.invoke(IPC.aiListProviders) as Promise<AiProviderInfo[]>,
+    refreshProviders: () => ipcRenderer.invoke(IPC.aiRefreshProviders) as Promise<AiProviderInfo[]>,
+    testProvider: (id: ProviderId) =>
+      ipcRenderer.invoke(IPC.aiTestProvider, id) as Promise<AiProviderInfo>,
+    setKey: (id: ProviderId, key: string) =>
+      ipcRenderer.invoke(IPC.aiSetKey, id, key) as Promise<AiProviderInfo[]>,
+    clearKey: (id: ProviderId) => ipcRenderer.invoke(IPC.aiClearKey, id) as Promise<AiProviderInfo[]>
+  },
+  chat: {
+    list: () => ipcRenderer.invoke(IPC.chatList) as Promise<ChatConversationSummary[]>,
+    get: (id: string) => ipcRenderer.invoke(IPC.chatGet, id) as Promise<ChatConversation | null>,
+    delete: (id: string) => ipcRenderer.invoke(IPC.chatDelete, id) as Promise<boolean>,
+    send: (input: ChatSendInput) =>
+      ipcRenderer.invoke(IPC.chatSend, input) as Promise<ChatStartResult>,
+    retry: (input: ChatRetryInput) =>
+      ipcRenderer.invoke(IPC.chatRetry, input) as Promise<ChatStartResult>,
+    cancel: (requestId: string) => ipcRenderer.invoke(IPC.chatCancel, requestId) as Promise<boolean>,
+    onEvent: (listener: (event: ChatEvent) => void) => subscribe(IPC.chatEvent, listener)
   },
   actions: {
     openDataFolder: () => ipcRenderer.invoke(IPC.actionsOpenData) as Promise<ActionResult>,

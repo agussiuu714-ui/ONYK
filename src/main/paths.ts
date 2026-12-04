@@ -5,6 +5,8 @@ export interface AppPaths {
   logs: string
   settings: string
   windowState: string
+  credentials: string
+  conversations: string
 }
 
 export function createAppPaths(userData: string): AppPaths {
@@ -13,6 +15,8 @@ export function createAppPaths(userData: string): AppPaths {
     userData,
     logs,
     settings: join(userData, 'settings.json'),
-    windowState: join(userData, 'window-state.json')
+    windowState: join(userData, 'window-state.json'),
+    credentials: join(userData, 'credentials.json'),
+    conversations: join(userData, 'conversations.json')
   }
 }

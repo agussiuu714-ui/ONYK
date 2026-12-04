@@ -1,3 +1,13 @@
+import type {
+  AiProviderInfo,
+  ChatConversation,
+  ChatConversationSummary,
+  ChatEvent,
+  ChatRetryInput,
+  ChatSendInput,
+  ChatStartResult,
+  ProviderId
+} from './ai'
 import type { Settings, SettingsPatch } from './settings'
 
 export interface AppInfo {
@@ -85,6 +95,22 @@ export interface OnykApi {
   system: {
     getStatus: () => Promise<SystemStatus>
     probeOllama: () => Promise<OllamaStatus>
+  }
+  ai: {
+    listProviders: () => Promise<AiProviderInfo[]>
+    refreshProviders: () => Promise<AiProviderInfo[]>
+    testProvider: (id: ProviderId) => Promise<AiProviderInfo>
+    setKey: (id: ProviderId, key: string) => Promise<AiProviderInfo[]>
+    clearKey: (id: ProviderId) => Promise<AiProviderInfo[]>
+  }
+  chat: {
+    list: () => Promise<ChatConversationSummary[]>
+    get: (id: string) => Promise<ChatConversation | null>
+    delete: (id: string) => Promise<boolean>
+    send: (input: ChatSendInput) => Promise<ChatStartResult>
+    retry: (input: ChatRetryInput) => Promise<ChatStartResult>
+    cancel: (requestId: string) => Promise<boolean>
+    onEvent: (listener: (event: ChatEvent) => void) => () => void
   }
   actions: {
     openDataFolder: () => Promise<ActionResult>

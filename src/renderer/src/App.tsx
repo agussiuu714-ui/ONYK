@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AiProviderInfo, ProviderId } from '@shared/ai'
 import type { Settings, SettingsPatch } from '@shared/settings'
 import type { AppInfo, WindowStateInfo } from '@shared/types'
 import { ActivityFeed, type ActivityEntry, type ActivityKind } from './components/ActivityFeed'
 import { BootSequence } from './components/BootSequence'
+import { ChatView } from './components/ChatView'
 import { CommandBar } from './components/CommandBar'
 import { CoreVisualizer } from './components/CoreVisualizer'
-import { NavRail } from './components/NavRail'
+import { NavRail, type AiRailState, type WorkspaceView } from './components/NavRail'
+import { ProvidersView } from './components/ProvidersView'
 import { RoadmapPanel } from './components/RoadmapPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { StatusRail } from './components/StatusRail'
 import { TitleBar } from './components/TitleBar'
 import { ToastHost, type ToastMessage, type ToastTone } from './components/ToastHost'
 import { COMMANDS } from './data/commands'
+import { useChat } from './hooks/useChat'
 import { useClock, useSystemReducedMotion } from './hooks/useClock'
 import { useOllamaStatus, useSystemStatus } from './hooks/useRuntime'
 import { formatClock, formatGigabytes, percent } from './lib/format'
@@ -27,6 +31,9 @@ export default function App() {
   const [bootDone, setBootDone] = useState(false)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [roadmapPhase, setRoadmapPhase] = useState<number | undefined>(undefined)
+  const [view, setView] = useState<WorkspaceView>('deck')
+  const [providers, setProviders] = useState<AiProviderInfo[]>([])
+  const [scanningProviders, setScanningProviders] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const [activities, setActivities] = useState<ActivityEntry[]>(() => [
     {
@@ -40,8 +47,8 @@ export default function App() {
       id: 2,
       time: formatClock(new Date()),
       kind: 'system',
-      title: 'LOCAL RUNTIME',
-      detail: 'Scanning the configured Ollama endpoint.'
+      title: 'HYBRID ROUTER',
+      detail: 'Local and cloud providers share a persistent neural context.'
     }
   ])
 
@@ -80,6 +87,8 @@ export default function App() {
     )
   }, [])
 
+  const chat = useChat(Boolean(info), settings, addToast)
+
   useEffect(() => {
     if (!window.onyk) {
       setFatalError('The secure ONYK bridge is unavailable. Restart the application.')
@@ -103,6 +112,17 @@ export default function App() {
         setInfo(nextInfo)
         setSettings(nextSettings)
         setWindowState(nextWindowState)
+
+        void (async () => {
+          try {
+            const initial = await window.onyk.ai.listProviders()
+            if (!cancelled) setProviders(initial)
+            const scanned = await window.onyk.ai.refreshProviders()
+            if (!cancelled) setProviders(scanned)
+          } catch {
+            // Provider availability is non-fatal; the UI keeps the last snapshot.
+          }
+        })()
       } catch (error) {
         if (cancelled) return
         setFatalError(
@@ -127,6 +147,22 @@ export default function App() {
       unsubscribeSettings()
     }
   }, [addActivity])
+
+  const aiSettingsKey = settings ? JSON.stringify(settings.ai) : ''
+
+  useEffect(() => {
+    if (!info || !window.onyk || aiSettingsKey.length === 0) return
+    let cancelled = false
+    void window.onyk.ai
+      .listProviders()
+      .then((next) => {
+        if (!cancelled) setProviders(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [info, aiSettingsKey])
 
   useEffect(() => {
     if (!settings) return
@@ -155,8 +191,11 @@ export default function App() {
     const onKeyDown = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        inputRef.current?.focus()
-        inputRef.current?.select()
+        if (view !== 'deck') setView('deck')
+        window.requestAnimationFrame(() => {
+          inputRef.current?.focus()
+          inputRef.current?.select()
+        })
         return
       }
 
@@ -173,7 +212,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [view])
 
   const updateSettings = async (patch: SettingsPatch): Promise<void> => {
     if (!window.onyk) return
@@ -240,16 +279,102 @@ export default function App() {
     setOverlay('roadmap')
   }
 
+  const openProviders = (): void => {
+    setOverlay(null)
+    setView('providers')
+  }
+
+  const refreshProviders = async (): Promise<void> => {
+    if (!window.onyk) return
+    setScanningProviders(true)
+    try {
+      const next = await window.onyk.ai.refreshProviders()
+      setProviders(next)
+      const ready = next.filter((provider) => provider.status === 'ready').length
+      addToast('success', `Provider scan complete — ${ready} route${ready === 1 ? '' : 's'} ready.`)
+      addActivity('success', 'PROVIDERS SCANNED', `${ready} of ${next.length} routes responding.`)
+    } catch {
+      addToast('error', 'Provider scan failed. Check the endpoint configuration.')
+    } finally {
+      setScanningProviders(false)
+    }
+  }
+
+  const testProvider = async (id: ProviderId): Promise<void> => {
+    if (!window.onyk) return
+    try {
+      const next = await window.onyk.ai.testProvider(id)
+      setProviders((current) => current.map((provider) => (provider.id === id ? next : provider)))
+      addToast(
+        next.status === 'ready' ? 'success' : 'warning',
+        `${next.label}: ${next.status === 'ready' ? 'connection ready' : next.error ?? 'not ready'}.`
+      )
+      addActivity(
+        next.status === 'ready' ? 'success' : 'warning',
+        'PROVIDER TEST',
+        `${next.label} · ${next.status.toUpperCase()}`
+      )
+    } catch (error) {
+      addToast('error', error instanceof Error ? error.message : 'Provider test failed.')
+    }
+  }
+
+  const setProviderKey = async (id: ProviderId, key: string): Promise<void> => {
+    if (!window.onyk) return
+    try {
+      const next = await window.onyk.ai.setKey(id, key)
+      setProviders(next)
+      addToast('success', 'API key encrypted and stored in the main process.')
+      addActivity('success', 'CREDENTIAL STORED', `Encrypted key set for ${id}.`)
+    } catch (error) {
+      addToast('error', error instanceof Error ? error.message : 'Could not store the API key.')
+      throw error
+    }
+  }
+
+  const clearProviderKey = async (id: ProviderId): Promise<void> => {
+    if (!window.onyk) return
+    try {
+      const next = await window.onyk.ai.clearKey(id)
+      setProviders(next)
+      addToast('info', 'Stored API key removed.')
+      addActivity('warning', 'CREDENTIAL REMOVED', `Key cleared for ${id}.`)
+    } catch (error) {
+      addToast('error', error instanceof Error ? error.message : 'Could not remove the API key.')
+      throw error
+    }
+  }
+
+  const sendFromDeck = async (text: string): Promise<void> => {
+    if (!settings) return
+    setView('chat')
+    try {
+      await chat.send(text)
+      addActivity('command', 'NEURAL QUERY', 'Routed to the active AI provider.')
+    } catch {
+      // The chat hook already reported the reason.
+    }
+  }
+
   const runCommand = async (commandId: string, raw: string): Promise<void> => {
     switch (commandId) {
+      case 'chat':
+        setView('chat')
+        addActivity('command', 'NEURAL LINK', 'Chat surface opened from the deck.')
+        return
+      case 'providers':
+        openProviders()
+        addActivity('command', 'PROVIDER MATRIX', 'Provider controls opened from the deck.')
+        return
       case 'status': {
+        const active = providers.find((provider) => provider.active)
         const summary = system
           ? `CPU ${percent(system.cpuLoad)}% · Memory ${formatGigabytes(system.memoryUsed)} used · ${
-              ollama?.available ? 'Ollama online' : 'Ollama offline'
+              active ? `${active.label} ${active.status.toUpperCase()}` : 'no active provider'
             }`
           : 'Telemetry is still warming up.'
         addActivity('command', 'STATUS QUERY', summary)
-        addToast(ollama?.available ? 'success' : 'info', summary)
+        addToast(active?.status === 'ready' ? 'success' : 'info', summary)
         return
       }
       case 'settings':
@@ -276,15 +401,8 @@ export default function App() {
         await runAction('data')
         addActivity('command', 'DATA FOLDER', 'Shell request sent to the main process.')
         return
-      default: {
-        const trimmed = raw.trim().slice(0, 64)
-        addActivity(
-          'warning',
-          `UNMATCHED // ${trimmed || 'EMPTY INPUT'}`,
-          'Natural-language conversation is scheduled for Phase 2.'
-        )
-        addToast('info', 'Neural chat arrives in the next milestone. Try status or help.')
-      }
+      default:
+        await sendFromDeck(raw)
     }
   }
 
@@ -306,6 +424,28 @@ export default function App() {
 
   const cpuPercent = system ? percent(system.cpuLoad) : 0
   const memoryPercent = system ? percent((system.memoryUsed / system.memoryTotal) * 100) : 0
+  const activeProvider = providers.find((provider) => provider.active)
+  const coreActive = Boolean(ollama?.available) || activeProvider?.status === 'ready'
+  const activeRouteStatus =
+    activeProvider?.status === 'ready'
+      ? 'ACTIVE AI ROUTE READY'
+      : providers.some((provider) => provider.status === 'ready')
+        ? 'ALTERNATE ROUTE READY'
+        : activeProvider?.status === 'needs-key'
+          ? 'PROVIDER KEY NEEDED'
+          : providers.length > 0
+            ? 'PROVIDER ROUTE OFFLINE'
+            : 'HYBRID AI STANDBY'
+  const aiRailState: AiRailState =
+    activeProvider?.status === 'ready'
+      ? 'ready'
+      : providers.some((provider) => provider.status === 'ready')
+        ? 'alternate'
+        : providers.some((provider) => provider.status === 'needs-key')
+          ? 'needs-key'
+          : providers.length > 0
+            ? 'offline'
+            : 'scanning'
 
   return (
     <>
@@ -326,52 +466,81 @@ export default function App() {
         <div className="app__body">
           <NavRail
             version={info?.version ?? '0.1.0'}
+            activeId={view}
+            aiState={aiRailState}
+            onSelectView={setView}
             onOpenRoadmap={openRoadmap}
             onOpenSettings={() => setOverlay('settings')}
           />
 
           <main className="workspace">
-            <div className="workspace__hero">
-              <div>
-                <span className="eyebrow">COMMAND DECK // PHASE 01</span>
-                <h1 className="workspace__title">
-                  Foundation online. <span>Intelligence next.</span>
-                </h1>
-                <p className="workspace__subtitle">
-                  ONYK is secure, persistent and aware of this machine. The neural link arrives in
-                  the next phase.
-                </p>
-              </div>
+            {view === 'deck' ? (
+              <>
+                <div className="workspace__hero">
+                  <div>
+                    <span className="eyebrow">COMMAND DECK // PHASE 03–04</span>
+                    <h1 className="workspace__title">
+                      Neural link online. <span>Hybrid intelligence ready.</span>
+                    </h1>
+                    <p className="workspace__subtitle">
+                      Ask ONYK anything in Neural Chat. Local Ollama, DeepSeek and your own
+                      OpenAI-compatible endpoint share one persistent conversation.
+                    </p>
+                  </div>
 
-              <div className="workspace__chips">
-                <span className="hud-chip">
-                  <span className="status-dot status-dot--ok" />
-                  BUILD {info?.version ?? '0.1.0'}
-                </span>
-                <span className="hud-chip hud-chip--muted">
-                  CPU {cpuPercent}% · MEM {memoryPercent}%
-                </span>
-              </div>
-            </div>
+                  <div className="workspace__chips">
+                    <span className="hud-chip">
+                      <span className="status-dot status-dot--ok" />
+                      BUILD {info?.version ?? '0.1.0'}
+                    </span>
+                    <span className="hud-chip hud-chip--muted">
+                      CPU {cpuPercent}% · MEM {memoryPercent}%
+                    </span>
+                  </div>
+                </div>
 
-            <CoreVisualizer
-              active={Boolean(ollama?.available)}
-              reducedMotion={reducedMotion}
-              accent={settings?.appearance.accent ?? 'cyan'}
-            />
+                <CoreVisualizer
+                  active={coreActive}
+                  reducedMotion={reducedMotion}
+                  accent={settings?.appearance.accent ?? 'cyan'}
+                />
 
-            <ActivityFeed entries={activities} />
+                <ActivityFeed entries={activities} />
 
-            <CommandBar
-              commands={COMMANDS}
-              inputRef={inputRef}
-              onRun={(commandId, raw) => void runCommand(commandId, raw)}
-            />
+                <CommandBar
+                  commands={COMMANDS}
+                  inputRef={inputRef}
+                  onRun={(commandId, raw) => void runCommand(commandId, raw)}
+                />
+              </>
+            ) : view === 'chat' && settings ? (
+              <ChatView
+                settings={settings}
+                providers={providers}
+                chat={chat}
+                onUpdate={updateSettings}
+                onOpenProviders={openProviders}
+              />
+            ) : view === 'providers' && settings ? (
+              <ProvidersView
+                settings={settings}
+                providers={providers}
+                scanning={scanningProviders}
+                onRefresh={refreshProviders}
+                onTest={testProvider}
+                onSetKey={(id, key) => setProviderKey(id, key)}
+                onClearKey={(id) => clearProviderKey(id)}
+                onUpdate={updateSettings}
+                onOpenChat={() => setView('chat')}
+                onOpenSettings={() => setOverlay('settings')}
+              />
+            ) : null}
           </main>
 
           <StatusRail
             system={system}
             ollama={ollama}
+            providers={providers}
             info={info}
             windowState={windowState}
             probing={probing}
@@ -379,6 +548,7 @@ export default function App() {
             onCopyDiagnostics={() => void runAction('diagnostics')}
             onOpenFolder={(kind) => void runAction(kind)}
             onOpenSettings={() => setOverlay('settings')}
+            onOpenProviders={openProviders}
             onToggleFullscreen={() => void toggleFullscreen()}
           />
         </div>
@@ -389,11 +559,13 @@ export default function App() {
             info={info}
             windowState={windowState}
             ollama={ollama}
+            providers={providers}
             probing={probing}
             onClose={() => setOverlay(null)}
             onUpdate={updateSettings}
             onReset={resetSettings}
             onRefreshOllama={refreshOllama}
+            onOpenProviders={openProviders}
             onAction={(kind) => void runAction(kind)}
           />
         ) : null}
@@ -413,9 +585,9 @@ export default function App() {
           <span>
             <span className="status-dot status-dot--ok" /> SECURE BRIDGE ACTIVE
           </span>
-          <span>LOCAL FIRST // CLOUD READY</span>
+          <span>{activeRouteStatus}</span>
           <span>NO CREDENTIALS IN RENDERER</span>
-          <span>PHASE 01 // {info?.electron ? `ELECTRON ${info.electron}` : 'INITIALISING'}</span>
+          <span>PHASE 03–04 // {info?.electron ? `ELECTRON ${info.electron}` : 'INITIALISING'}</span>
           <span className="status-strip__clock">{formatClock(now)}</span>
         </footer>
       </div>

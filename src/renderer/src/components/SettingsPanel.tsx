@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { AiProviderInfo } from '@shared/ai'
 import type { AppInfo, OllamaStatus, WindowStateInfo } from '@shared/types'
 import {
   ACCENTS,
@@ -7,6 +8,7 @@ import {
   type Settings,
   type SettingsPatch
 } from '@shared/settings'
+import { providerLabel, providerStatusTone } from '../lib/providers'
 import { Icon } from './Icon'
 
 interface SettingsPanelProps {
@@ -14,11 +16,13 @@ interface SettingsPanelProps {
   info: AppInfo | null
   windowState: WindowStateInfo | null
   ollama: OllamaStatus | null
+  providers: AiProviderInfo[]
   probing: boolean
   onClose: () => void
   onUpdate: (patch: SettingsPatch) => Promise<void>
   onReset: () => Promise<void>
   onRefreshOllama: () => void
+  onOpenProviders: () => void
   onAction: (kind: 'logs' | 'data' | 'diagnostics') => void
 }
 
@@ -27,11 +31,13 @@ export function SettingsPanel({
   info,
   windowState,
   ollama,
+  providers,
   probing,
   onClose,
   onUpdate,
   onReset,
   onRefreshOllama,
+  onOpenProviders,
   onAction
 }: SettingsPanelProps) {
   const [urlDraft, setUrlDraft] = useState(settings.ai.ollamaBaseUrl)
@@ -193,6 +199,43 @@ export function SettingsPanel({
 
           <section className="settings-section settings-section--wide">
             <div className="settings-section__head">
+              <span className="panel-label">AI PROVIDERS</span>
+              <span className="panel-code">LLM.00</span>
+            </div>
+
+            <div className="settings-provider-grid">
+              {providers.map((provider) => (
+                <div
+                  key={provider.id}
+                  className={`settings-provider${provider.active ? ' is-active' : ''}`}
+                >
+                  <span className={`status-dot status-dot--${providerStatusTone(provider.status)}`} />
+                  <div className="settings-provider__text">
+                    <span className="settings-provider__name">
+                      {providerLabel(settings, provider.id)}
+                    </span>
+                    <span className="settings-provider__model">{provider.model}</span>
+                  </div>
+                  <span className="settings-provider__state">
+                    {provider.active ? 'ACTIVE' : provider.keyConfigured ? 'KEY SET' : 'STANDBY'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="settings-actions">
+              <button type="button" className="button button--primary" onClick={onOpenProviders}>
+                <Icon name="providers" size={14} />
+                Manage providers
+              </button>
+              <span className="setting__hint">
+                Add API keys, test endpoints and switch the active route.
+              </span>
+            </div>
+          </section>
+
+          <section className="settings-section settings-section--wide">
+            <div className="settings-section__head">
               <span className="panel-label">LOCAL RUNTIME</span>
               <span className="panel-code">LLM.01</span>
             </div>
@@ -254,8 +297,8 @@ export function SettingsPanel({
               </div>
               {urlError ? <span className="form-error">{urlError}</span> : null}
               <span className="setting__hint">
-                ONYK only talks to this endpoint when it probes local model status. Cloud
-                credentials are never stored in this phase.
+                Used by the Ollama provider for chat and model discovery. Cloud credentials are
+                encrypted by Windows and never reach the renderer.
               </span>
             </form>
           </section>
@@ -307,7 +350,7 @@ export function SettingsPanel({
         <footer className="overlay__footer">
           <div className="overlay__footer-note">
             <Icon name="shield" size={13} />
-            <span>Credentials never enter the renderer. Phase 01 stores no secrets.</span>
+            <span>API keys are encrypted by Windows and never enter the renderer.</span>
           </div>
           <div className="overlay__footer-actions">
             <button

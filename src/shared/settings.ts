@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { PROVIDER_IDS } from './ai'
 
-export const SETTINGS_VERSION = 1
+export const SETTINGS_VERSION = 2
 
 export const ACCENTS = ['cyan', 'azure', 'violet'] as const
 export type Accent = (typeof ACCENTS)[number]
@@ -25,12 +26,25 @@ const startupSchema = z.object({
   launchAtLogin: z.boolean().default(false)
 })
 
-const aiSchema = z.object({
-  ollamaBaseUrl: z
+const endpoint = (fallback: string, label: string) =>
+  z
     .string()
     .trim()
-    .url('Enter a valid Ollama URL')
-    .default('http://127.0.0.1:11434')
+    .url(`Enter a valid ${label} URL`)
+    .refine((value) => /^https?:\/\//i.test(value), `Use an http:// or https:// ${label} URL`)
+    .default(fallback)
+
+const aiSchema = z.object({
+  activeProviderId: z.enum(PROVIDER_IDS).default('ollama'),
+  ollamaBaseUrl: endpoint('http://127.0.0.1:11434', 'Ollama'),
+  ollamaModel: z.string().trim().min(1).max(160).default('llama3.2'),
+  deepseekBaseUrl: endpoint('https://api.deepseek.com', 'DeepSeek'),
+  deepseekModel: z.string().trim().min(1).max(160).default('deepseek-chat'),
+  compatibleName: z.string().trim().min(1).max(60).default('OpenAI-compatible'),
+  compatibleBaseUrl: endpoint('https://api.openai.com/v1', 'provider'),
+  compatibleModel: z.string().trim().min(1).max(160).default('gpt-4o-mini'),
+  temperature: z.number().min(0).max(2).default(0.7),
+  maxTokens: z.number().int().min(128).max(32768).default(2048)
 })
 
 export const settingsSchema = z.object({
@@ -42,7 +56,7 @@ export const settingsSchema = z.object({
   }),
   window: windowSchema.default({ alwaysOnTop: false }),
   startup: startupSchema.default({ launchAtLogin: false }),
-  ai: aiSchema.default({ ollamaBaseUrl: 'http://127.0.0.1:11434' })
+  ai: aiSchema.default(aiSchema.parse({}))
 })
 
 export type Settings = z.infer<typeof settingsSchema>

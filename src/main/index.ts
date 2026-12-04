@@ -7,7 +7,11 @@ import { createAppPaths } from './paths'
 import { createMainWindow } from './window'
 import { attachSmokeTest } from './smoke'
 import { hardenSession } from './security'
+import { ChatService } from './chat-service'
+import { ConversationStore } from './conversation-store'
+import { createSafeStorageCipher, CredentialVault } from './credential-vault'
 import { Logger } from './logger'
+import { ProviderService } from './provider-service'
 import { SettingsStore } from './settings-store'
 import { WindowStateStore } from './window-state-store'
 import { SystemMonitor } from './system'
@@ -34,6 +38,8 @@ let logger: Logger | undefined
 let settingsStore: SettingsStore | undefined
 let windowStateStore: WindowStateStore | undefined
 let systemMonitor: SystemMonitor | undefined
+let chatService: ChatService | undefined
+let conversationStore: ConversationStore | undefined
 
 process.on('uncaughtException', (error) => {
   if (logger) {
@@ -88,6 +94,27 @@ async function bootstrap(): Promise<void> {
   const windowState = new WindowStateStore(paths.windowState, log)
   windowStateStore = windowState
 
+  const vault = new CredentialVault(paths.credentials, createSafeStorageCipher(), log)
+  vault.init()
+
+  const conversations = new ConversationStore(paths.conversations, log)
+  conversations.init()
+  conversationStore = conversations
+
+  const providers = new ProviderService(settings, vault, log)
+  const chat = new ChatService({
+    settings,
+    vault,
+    conversations,
+    logger: log,
+    emit: (event) => {
+      const window = mainWindow
+      if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+      window.webContents.send(IPC.chatEvent, event)
+    }
+  })
+  chatService = chat
+
   const monitor = new SystemMonitor()
   systemMonitor = monitor
 
@@ -97,6 +124,8 @@ async function bootstrap(): Promise<void> {
     getMainWindow: () => mainWindow,
     settings,
     system: monitor,
+    providers,
+    chat,
     logger: log,
     paths,
     isDev,
@@ -200,4 +229,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   windowStateStore?.flush()
+  conversationStore?.flush()
+  chatService?.cancelAll()
 })

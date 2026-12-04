@@ -1,14 +1,18 @@
+import type { AiProviderInfo } from '@shared/ai'
 import type { AppInfo, OllamaStatus, SystemStatus, WindowStateInfo } from '@shared/types'
 import {
+  formatClock,
   formatCompactDuration,
   formatGigabytes,
   percent
 } from '../lib/format'
+import { providerStatusLabel, providerStatusTone } from '../lib/providers'
 import { Icon } from './Icon'
 
 interface StatusRailProps {
   system: SystemStatus | null
   ollama: OllamaStatus | null
+  providers: AiProviderInfo[]
   info: AppInfo | null
   windowState: WindowStateInfo | null
   probing: boolean
@@ -16,12 +20,14 @@ interface StatusRailProps {
   onCopyDiagnostics: () => void
   onOpenFolder: (kind: 'logs' | 'data') => void
   onOpenSettings: () => void
+  onOpenProviders: () => void
   onToggleFullscreen: () => void
 }
 
 export function StatusRail({
   system,
   ollama,
+  providers,
   info,
   windowState,
   probing,
@@ -29,11 +35,13 @@ export function StatusRail({
   onCopyDiagnostics,
   onOpenFolder,
   onOpenSettings,
+  onOpenProviders,
   onToggleFullscreen
 }: StatusRailProps) {
   const memoryPercent = system ? percent((system.memoryUsed / system.memoryTotal) * 100) : 0
   const cpuPercent = system ? percent(system.cpuLoad) : 0
   const linkState = ollama === null ? 'scanning' : ollama.available ? 'online' : 'offline'
+  const activeProvider = providers.find((provider) => provider.active) ?? providers[0]
 
   return (
     <aside className="status-rail" aria-label="System status">
@@ -156,6 +164,65 @@ export function StatusRail({
               : 'Start Ollama locally to bring the core online.'}
           </p>
         )}
+      </section>
+
+      <section className="hud-card status-card">
+        <header className="panel-header">
+          <span className="panel-label">ACTIVE ROUTE</span>
+          <span className="panel-code">LLM.00</span>
+        </header>
+
+        <div className={`runtime-state runtime-state--${activeProvider ? providerStatusTone(activeProvider.status) : 'scanning'}`}>
+          <span
+            className={`status-dot status-dot--${activeProvider ? providerStatusTone(activeProvider.status) : 'warn'}`}
+          />
+          <div>
+            <span className="runtime-state__title">
+              {activeProvider ? activeProvider.label.toUpperCase() : 'NO PROVIDER'}
+            </span>
+            <span className="runtime-state__endpoint">
+              {activeProvider
+                ? `${activeProvider.model} · ${providerStatusLabel(activeProvider)}`
+                : 'Configure a provider to begin'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onOpenProviders}
+            aria-label="Open provider settings"
+            title="Open provider settings"
+          >
+            <Icon name="providers" size={14} />
+          </button>
+        </div>
+
+        <div className="runtime-facts">
+          <div>
+            <span className="runtime-facts__label">KEY</span>
+            <span className="runtime-facts__value">
+              {activeProvider
+                ? activeProvider.requiresKey
+                  ? activeProvider.keyConfigured
+                    ? 'STORED'
+                    : 'MISSING'
+                  : activeProvider.keyConfigured
+                    ? 'STORED'
+                    : 'NOT NEEDED'
+                : '—'}
+            </span>
+          </div>
+          <div>
+            <span className="runtime-facts__label">MODELS</span>
+            <span className="runtime-facts__value">{activeProvider?.models.length ?? 0}</span>
+          </div>
+          <div>
+            <span className="runtime-facts__label">CHECKED</span>
+            <span className="runtime-facts__value">
+              {activeProvider?.checkedAt ? formatClock(new Date(activeProvider.checkedAt)) : '—'}
+            </span>
+          </div>
+        </div>
       </section>
 
       <section className="hud-card status-card">

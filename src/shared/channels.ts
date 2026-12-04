@@ -18,6 +18,20 @@ export const IPC = {
   systemStatus: 'system:status',
   ollamaProbe: 'ollama:probe',
 
+  aiListProviders: 'ai:list-providers',
+  aiRefreshProviders: 'ai:refresh-providers',
+  aiTestProvider: 'ai:test-provider',
+  aiSetKey: 'ai:set-key',
+  aiClearKey: 'ai:clear-key',
+
+  chatList: 'chat:list',
+  chatGet: 'chat:get',
+  chatDelete: 'chat:delete',
+  chatSend: 'chat:send',
+  chatRetry: 'chat:retry',
+  chatCancel: 'chat:cancel',
+  chatEvent: 'chat:event',
+
   actionsOpenData: 'actions:open-data-folder',
   actionsOpenLogs: 'actions:open-logs-folder',
   actionsCopyDiagnostics: 'actions:copy-diagnostics',

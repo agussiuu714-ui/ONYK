@@ -3,26 +3,26 @@
 ONYK is built in small, runnable milestones. A phase is not complete until the app still builds,
 tests pass, the launch smoke test succeeds and the feature is visible or usable in the UI.
 
-The current milestone is **Phase 1/2 — Stable Foundation + Control Surface (`v0.1`)**.
+The current milestone is **Phase 3/4 — Neural Chat + Hybrid AI (`v0.3`)**.
 
 ## Build sequence
 
 | Phase | Name | Target | Status |
 | --- | --- | --- | --- |
 | 01 | Stable Foundation | `v0.1` | Done |
-| 02 | Control Surface | `v0.1` | Active |
-| 03 | Neural Chat | `v0.2` | Next |
-| 04 | Hybrid AI | `v0.3` | Planned |
-| 05 | Voice Link | `v0.4` | Planned |
+| 02 | Control Surface | `v0.1` | Done |
+| 03 | Neural Chat | `v0.2` | Done |
+| 04 | Hybrid AI | `v0.3` | Done |
+| 05 | Voice Link | `v0.4` | Next |
 | 06 | Operator | `v0.5` | Planned |
 | 07 | Persistent Memory | `v0.6` | Planned |
 | 08 | Automation Engine | `v0.7` | Planned |
 | 09 | Web Intelligence | `v0.8` | Planned |
 | 10 | Deep Integrations | `v0.9+` | Planned |
 
-Statuses in the application UI are intentional: Phase 1 is marked done because its guarantees are
-real, while Phase 2 remains active because the control surface will keep evolving as later phases
-plug into it.
+Statuses in the application UI are intentional: a phase is marked done only when its guarantees are
+real, tested and reachable from the shipped UI. The control surface will keep evolving as later
+phases plug into it, but its Phase 2 contract is complete.
 
 ---
 
@@ -57,13 +57,15 @@ plug into it.
 - Reduced-motion preferences are respected by CSS and the canvas.
 - `npm run smoke` exits `0` on a clean machine.
 
-**Delivered in `v0.1` as the active shell; refinement continues alongside later phases.**
+**Delivered in `v0.1`; the shell continues to host later phases.**
 
-### Phase 1 command vocabulary
+### Command vocabulary
 
 | Command | Result |
 | --- | --- |
 | `status` | Show a live system report |
+| `chat` | Open Neural Chat |
+| `providers` | Open the provider matrix |
 | `settings` / `config` | Open System Config |
 | `fullscreen` | Toggle fullscreen |
 | `roadmap` / `help` | Open the build sequence |
@@ -71,50 +73,52 @@ plug into it.
 | `logs` | Open the log folder |
 | `data` | Open the ONYK data folder |
 
-Free text is not sent anywhere. Until Phase 3, the deck clearly reports that neural chat has not
-been implemented yet. That honesty is a deliberate product decision.
+Free text now opens Neural Chat. Unrecognised slash commands still fail clearly instead of being
+sent somewhere arbitrary.
 
 ## Phase 03 — Neural Chat
 
 **Goal:** the first real intelligence loop, with streaming and durable history.
 
-**Planned deliverables:**
+**Delivered in `v0.2`:**
 
 - Streaming text conversations in the ONYK UI.
 - Conversation history with explicit new/delete session controls.
 - Context window management, stop, retry and regenerate.
 - Provider-neutral conversation records.
-- Hooks for model and provider selection without losing the thread.
+- Model and provider selection without losing the thread.
 
-**Acceptance criteria:**
+**Acceptance evidence:**
 
 - A reply appears incrementally, not only after completion.
 - Stop cancels the active request and leaves the partial message intact.
-- Reloading the app restores history.
+- Reloading the app restores history from `conversations.json`.
 - Switching provider in Phase 4 preserves the same conversation.
 - No key or raw request body is written to logs or diagnostics.
+- `src/main/chat-service.test.ts` covers streaming, retry, cancellation and failures.
 
 ## Phase 04 — Hybrid AI
 
 **Goal:** one brain, many runtimes. Local by default, cloud when chosen.
 
-**Planned deliverables:**
+**Delivered in `v0.3`:**
 
-- Provider adapter interface in the main process:
-  `listModels`, `validateCredentials`, `streamChat`, `cancel`.
-- Ollama adapter with model discovery and health monitoring.
-- OpenAI-compatible adapter for online providers.
+- Provider adapters in the main process for Ollama NDJSON and OpenAI-compatible SSE.
+- Ollama model discovery and health monitoring.
+- DeepSeek preset (`deepseek-chat`, `deepseek-reasoner`) and a configurable custom endpoint.
 - Encrypted credential storage using Electron `safeStorage`.
 - Provider switching, model configuration, auto-detection and connection status.
 - Context preserved across provider changes.
 
-**Acceptance criteria:**
+**Acceptance evidence:**
 
-- The renderer never receives credentials; it only sees provider metadata and status.
+- The renderer receives only provider metadata and status, never a key.
 - An offline provider is visibly offline and does not block a healthy local provider.
 - Switching from local to cloud mid-conversation keeps the same context.
 - Invalid credentials produce a clear, actionable error without leaking the value.
-- Adapter tests mock HTTP and cover streaming, cancellation and failures.
+- `src/main/providers.test.ts` mocks HTTP and covers streaming, cancellation and failures.
+- `src/main/credential-vault.test.ts` proves ciphertext storage, key clearing and unavailable
+  encryption handling.
 
 ## Phase 05 — Voice Link
 
@@ -239,8 +243,9 @@ Before any version is called complete:
 2. `npm test`
 3. `npm run build`
 4. `npm run smoke`
-5. Inspect `artifacts/onyk-smoke.png` and `artifacts/smoke-result.json`.
+5. Inspect `artifacts/onyk-smoke.png`, the chat/providers screenshots and
+   `artifacts/smoke-result.json`.
 6. For user-facing releases, `npm run dist:win` and manually install the NSIS build.
 
-Phase 1 deliberately has no mock data in the UI. If a capability is not live, the interface says so.
-That rule applies to every later milestone.
+ONYK deliberately has no mock data in the UI. If a capability is not live, the interface says so.
+That rule applies to every milestone.
