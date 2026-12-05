@@ -18,6 +18,15 @@ describe('settings defaults', () => {
       bootSequence: true
     })
     expect(parsed.settings.ai.ollamaBaseUrl).toBe('http://127.0.0.1:11434')
+    expect(parsed.settings.voice).toMatchObject({
+      enabled: false,
+      wakeWord: false,
+      wakePhrase: 'onyk',
+      autoSpeak: true,
+      autoSend: true,
+      whisperModel: 'base',
+      language: 'indonesian'
+    })
   })
 
   it('salvages a partial but valid file', () => {
@@ -55,6 +64,17 @@ describe('mergeSettings', () => {
     expect(next.appearance.reducedMotion).toBe(false)
     expect(next.ai.ollamaBaseUrl).toBe('http://localhost:11434/')
     expect(next).not.toHaveProperty('unknownSection')
+  })
+
+  it('merges voice settings without dropping other voice fields', () => {
+    const next = mergeSettings(DEFAULT_SETTINGS, {
+      voice: { autoSpeak: false, wakePhrase: 'halo onyk' }
+    })
+
+    expect(next.voice.autoSpeak).toBe(false)
+    expect(next.voice.wakePhrase).toBe('halo onyk')
+    expect(next.voice.whisperModel).toBe('base')
+    expect(next.voice.language).toBe('indonesian')
   })
 
   it('ignores prototype-polluting keys', () => {

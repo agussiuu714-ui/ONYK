@@ -3,7 +3,7 @@
 ONYK is built in small, runnable milestones. A phase is not complete until the app still builds,
 tests pass, the launch smoke test succeeds and the feature is visible or usable in the UI.
 
-The current milestone is **Phase 3/4 — Neural Chat + Hybrid AI (`v0.3`)**.
+The current milestone is **Phase 5 — Voice Link (`v0.4`)**.
 
 ## Build sequence
 
@@ -13,7 +13,7 @@ The current milestone is **Phase 3/4 — Neural Chat + Hybrid AI (`v0.3`)**.
 | 02 | Control Surface | `v0.1` | Done |
 | 03 | Neural Chat | `v0.2` | Done |
 | 04 | Hybrid AI | `v0.3` | Done |
-| 05 | Voice Link | `v0.4` | Next |
+| 05 | Voice Link | `v0.4` | Done |
 | 06 | Operator | `v0.5` | Planned |
 | 07 | Persistent Memory | `v0.6` | Planned |
 | 08 | Automation Engine | `v0.7` | Planned |
@@ -124,21 +124,37 @@ sent somewhere arbitrary.
 
 **Goal:** hands-free conversation with an explicit, visible listening state.
 
-**Planned deliverables:**
+**Delivered:**
 
-- Push-to-talk and wake-word activation.
-- Speech-to-text with local-first routing where practical.
-- Spoken responses with mute and output-device controls.
-- Live waveform integration into the AI core.
-- Microphone consent, device selection and clear listening indicators.
+- Local Whisper STT running inside the Electron main process, with cached models under the ONYK
+  data folder and Bahasa Indonesia as the default language.
+- Push-to-talk from Voice Link and the Neural Chat composer, plus an optional wake word.
+- Spoken replies through Windows `speechSynthesis`, preferring an Indonesian female voice, with
+  mute, stop and test controls.
+- Voice commands for navigation and control (`buka chat`, `buka pengaturan`, `stop`, `mute`, and
+  similar), routed to real app actions.
+- Session-only microphone consent, visible listening/transcribing/speaking states and automatic
+  consent revocation on disarm or quit.
 
 **Acceptance criteria:**
 
 - The microphone is never accessed without a deliberate user action.
 - Listening, processing and speaking states are always visible.
 - Push-to-talk release stops capture reliably.
-- Permissions can be revoked from settings.
+- The microphone can be disarmed at any time, releasing access immediately.
 - Wake word can be disabled completely.
+
+**Acceptance evidence:**
+
+- `src/main/security.ts` allows microphone access only for the trusted ONYK renderer after the
+  session consent broker is armed.
+- `src/renderer/src/hooks/useVoice.ts` owns capture, silence detection, transcription, wake-word
+  polling and speech output; disarming stops every track and revokes consent.
+- `src/main/whisper-service.ts` loads `Xenova/whisper-tiny|base|small` through
+  `@huggingface/transformers` and reports download/load progress over IPC.
+- `src/renderer/src/lib/voice-commands.test.ts` covers wake-word aliases and Indonesian commands.
+- The launch smoke test opens Voice Link and verifies the `voice` bridge responds with the local
+  Whisper engine and cache path.
 
 ## Phase 06 — Operator
 

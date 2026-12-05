@@ -7,9 +7,11 @@ dashboard. It starts with a stable, secure control surface, then adds intelligen
 phases: neural chat, hybrid local/cloud providers, voice, computer operation, memory, automation
 and web intelligence.
 
-> **Current status: Phase 3/4 — Neural Chat + Hybrid AI.**
+> **Current status: Phase 5 — Voice Link.**
 > The stable desktop shell is intact, and it now runs real streaming conversations across Ollama,
-> DeepSeek and any OpenAI-compatible endpoint. Keys stay encrypted in the main process.
+> DeepSeek and any OpenAI-compatible endpoint. Keys stay encrypted in the main process. Local
+> Whisper adds offline Indonesian speech-to-text, push-to-talk and an optional wake word, with
+> spoken female replies.
 
 ## What actually works
 
@@ -26,6 +28,11 @@ and web intelligence.
   `roadmap`, `diagnostics`, `logs`, `data`. Free text opens Neural Chat.
 - Streaming neural chat with persistent local history, stop, retry and provider/model switching.
 - Hybrid routing across Ollama, DeepSeek and custom OpenAI-compatible endpoints.
+- Offline Whisper speech-to-text in Indonesian (or English / auto-detect) with cached models.
+- Push-to-talk from Voice Link and Neural Chat, plus an optional wake word.
+- Spoken replies with a female-voice preference, mute, stop and voice preview.
+- Session-only microphone consent that is revoked when you disarm or quit.
+- Voice commands for navigation and control, such as `buka chat`, `buka pengaturan` and `stop`.
 - Connection status, model discovery and a per-provider connection test.
 - Provider keys encrypted with Windows DPAPI via Electron `safeStorage`; never sent to the renderer.
 - Settings for accent, motion, boot sequence, always-on-top, launch-at-login and AI endpoints.
@@ -44,6 +51,8 @@ honestly: an offline runtime is marked offline and never silently substituted.
 | Build | electron-vite 6 + Vite 8 |
 | UI | React 19 + TypeScript 5.9 |
 | Validation | Zod 4 |
+| Speech recognition | @huggingface/transformers 3 (local Whisper, ONNX Runtime) |
+| Speech output | Windows `speechSynthesis`, female Indonesian voice preferred |
 | Tests | Vitest 5 |
 | Packaging | electron-builder 26 (NSIS, x64) |
 
@@ -68,6 +77,23 @@ npm run dev
 The first launch runs the boot sequence, creates the settings file and starts sampling telemetry.
 Ollama is optional. Use the **Providers** view to add a key, change an endpoint or test a connection,
 then open **Neural Chat** and type a message. No key is needed for a local compatible endpoint.
+
+## Voice Link
+
+1. Open **Voice Link** in the left rail.
+2. Choose a Whisper model. **Tiny** is fastest, **Base** is the default balance, and **Small** is
+   more accurate but slower on CPU. Press **Download / verify model** once; it is cached in the
+   ONYK data folder for offline use.
+3. Press **Arm microphone**. The microphone is opened only for this session and is released when
+   you disarm or quit.
+4. Hold the large mic core (or the mic button in the Neural Chat composer) and speak. Release to
+   transcribe.
+5. Enable **Listen for the wake word** to say “onyk” (or your custom phrase) and then a command.
+
+Voice commands include `buka chat`, `buka provider`, `buka pengaturan`, `status sistem`,
+`chat baru`, `berhenti`, `matikan suara` and `layar penuh`. Normal speech is sent to the active
+provider when auto-send is enabled. Spoken replies prefer an Indonesian female voice installed on
+Windows; pick another voice, tune rate/pitch/volume or press **Test voice** in the same view.
 
 ## Commands
 
@@ -102,9 +128,10 @@ reply through ONYK's Ollama adapter. Override the endpoint or model with `ONYK_L
 1. Builds the production app.
 2. Launches Electron with `--smoke-test` and a temporary `userData` directory.
 3. Waits for the secure bridge, core canvas and settled UI.
-4. Opens Neural Chat and Providers, checks both render, then fails on renderer console errors.
-5. Writes `artifacts/onyk-smoke.png`, `onyk-smoke-chat.png`, `onyk-smoke-providers.png` and
-   `artifacts/smoke-result.json`.
+4. Opens Neural Chat, Providers and Voice Link, checks all three render, and fails on renderer
+   console errors.
+5. Writes `artifacts/onyk-smoke.png`, `onyk-smoke-chat.png`, `onyk-smoke-providers.png`,
+   `onyk-smoke-voice.png` and `artifacts/smoke-result.json`.
 6. Exits `0` on success, `1` on failure.
 
 It is safe to run while a normal ONYK instance is open: smoke mode skips the single-instance lock.
@@ -118,6 +145,7 @@ ONYK uses Electron's per-user data directory (normally `%APPDATA%\ONYK` on Windo
 | `settings.json` | Appearance, window, startup and AI endpoint settings |
 | `window-state.json` | Last window bounds and maximized state |
 | `conversations.json` | Local chat history, quarantined on corruption |
+| `models/` | Cached local Whisper model files for offline transcription |
 | `credentials.json` | Encrypted provider keys (ciphertext only) |
 | `logs/main.log` | Rolling, redacted application log |
 | `logs/main.log.1` … `.3` | Rotated archives |
@@ -132,7 +160,8 @@ ONYK is closed.
 - No Node.js or Electron APIs exposed to page code. Only a small typed bridge is exposed.
 - Every IPC handler validates the sender window, main frame and origin.
 - Production CSP is enforced by response header and build-time meta tag.
-- All browser permission requests are denied (camera, microphone, notifications, etc.).
+- All browser permission requests are denied by default. Microphone access is granted only for the
+  trusted ONYK renderer after an explicit session consent action, and is revoked on disarm or quit.
 - Navigation away from the app, new windows, webviews and downloads are blocked.
 - Provider credentials stay in the main process, encrypted with Electron `safeStorage` (Windows
   DPAPI). The renderer receives only provider metadata, status and a boolean key-configured flag.
@@ -173,6 +202,16 @@ OpenAI-compatible.
 **A cloud provider times out.** Verify the base URL, internet access and the selected model. ONYK
 reports the provider error without printing the key; connection tests make one small metadata call.
 
+**Voice Link cannot hear me.** Press **Arm microphone** first and allow Windows microphone access for
+ONYK. The consent is session-only, so arming again is expected after every launch. If the status
+shows a model error, press **Download / verify model** once with an internet connection; after that
+Whisper runs from the local `models/` cache. On slower CPUs, choose **Whisper Tiny** and keep the
+wake word off while testing push-to-talk.
+
+**Spoken replies use the wrong voice.** Windows exposes different installed voices. Open
+**Voice Link → Spoken output** and pick a voice explicitly; the automatic mode prefers an Indonesian
+female voice when one is installed.
+
 **The Electron binary is missing after reinstalling dependencies.** The npm install script may be
 skipped by managed npm policies. Run it explicitly:
 
@@ -192,8 +231,8 @@ check `main.log`. No secrets are written to diagnostics.
 
 ## Roadmap
 
-Phases 1–4 are delivered: stable foundation, control surface, neural chat and hybrid AI. Next is
-voice, followed by computer operation, memory, automation, web intelligence and deep integrations.
+Phases 1–5 are delivered: stable foundation, control surface, neural chat, hybrid AI and Voice Link.
+Next is computer operation, followed by memory, automation, web intelligence and deep integrations.
 
 The complete sequence, acceptance criteria and security notes are in
 [docs/ROADMAP.md](docs/ROADMAP.md).

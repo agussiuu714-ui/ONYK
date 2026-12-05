@@ -1,8 +1,20 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import type { ChatRetryInput, ChatSendInput } from '../shared/ai'
 import { IPC } from '../shared/channels'
-import type { SettingsPatch } from '../shared/settings'
+import {
+  VOICE_LANGUAGES,
+  WHISPER_MODELS,
+  type SettingsPatch,
+  type VoiceLanguage,
+  type WhisperModel
+} from '../shared/settings'
 import type { RendererErrorPayload } from '../shared/types'
+import type {
+  VoiceTranscribeInput,
+  VoiceTranscription
+} from '../shared/voice'
+import type { PermissionBroker } from './permissions'
+import type { WhisperService } from './whisper-service'
 import { createAppInfo } from './app-info'
 import type { ChatService } from './chat-service'
 import { buildDiagnostics } from './diagnostics'
@@ -21,6 +33,8 @@ interface IpcContext {
   system: SystemMonitor
   providers: ProviderService
   chat: ChatService
+  voice: WhisperService
+  permissions: PermissionBroker
   logger: Logger
   paths: AppPaths
   isDev: boolean
@@ -29,7 +43,8 @@ interface IpcContext {
 }
 
 export function registerIpc(context: IpcContext): void {
-  const { getMainWindow, settings, system, providers, chat, logger, paths } = context
+  const { getMainWindow, settings, system, providers, chat, voice, permissions, logger, paths } =
+    context
 
   function assertTrusted(event: IpcMainInvokeEvent): BrowserWindow {
     const window = getMainWindow()
@@ -179,6 +194,46 @@ export function registerIpc(context: IpcContext): void {
     return chat.cancel(requestId)
   })
 
+  handle(IPC.voiceStatus, (_event, value) => {
+    return voice.status(resolveWhisperModel(value, settings.get().voice.whisperModel))
+  })
+
+  handle(IPC.voicePrepare, (_event, value) => {
+    return voice.prepare(resolveWhisperModel(value, settings.get().voice.whisperModel))
+  })
+
+  handle(IPC.voiceTranscribe, (_event, value) => {
+    const input = value as Partial<VoiceTranscribeInput> | undefined
+    if (!input || typeof input !== 'object') throw new Error('Invalid voice request')
+
+    const audio = input.audio
+    if (!(audio instanceof ArrayBuffer) && !ArrayBuffer.isView(audio)) {
+      throw new Error('Voice audio must be raw PCM data')
+    }
+
+    const sampleRate = Number(input.sampleRate)
+    if (!Number.isFinite(sampleRate) || sampleRate < 4000 || sampleRate > 192_000) {
+      throw new Error('Invalid audio sample rate')
+    }
+
+    const model = resolveWhisperModel(input.model, settings.get().voice.whisperModel)
+    const language = resolveVoiceLanguage(input.language, settings.get().voice.language)
+    const prompt = typeof input.prompt === 'string' ? input.prompt.slice(0, 240) : undefined
+
+    return voice.transcribe({
+      audio: audio as ArrayBuffer,
+      sampleRate,
+      model,
+      language,
+      ...(prompt ? { prompt } : {})
+    }) as Promise<VoiceTranscription>
+  })
+
+  handle(IPC.voiceSetMicConsent, (_event, allowed) => {
+    if (typeof allowed !== 'boolean') throw new Error('Microphone consent must be a boolean')
+    return permissions.setMicrophoneConsent(allowed)
+  })
+
   handle(IPC.actionsOpenData, async () => {
     ensureDir(paths.userData)
     return openFolder(paths.userData)
@@ -225,6 +280,22 @@ export function registerIpc(context: IpcContext): void {
     }
     return window
   }
+}
+
+function resolveWhisperModel(value: unknown, fallback: WhisperModel): WhisperModel {
+  if (value === undefined || value === null || value === '') return fallback
+  if (typeof value !== 'string' || !(WHISPER_MODELS as readonly string[]).includes(value)) {
+    throw new Error('Unknown Whisper model')
+  }
+  return value as WhisperModel
+}
+
+function resolveVoiceLanguage(value: unknown, fallback: VoiceLanguage): VoiceLanguage {
+  if (value === undefined || value === null || value === '') return fallback
+  if (typeof value !== 'string' || !(VOICE_LANGUAGES as readonly string[]).includes(value)) {
+    throw new Error('Unknown voice language')
+  }
+  return value as VoiceLanguage
 }
 
 async function openFolder(path: string): Promise<{ ok: boolean; error?: string }> {

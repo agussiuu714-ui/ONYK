@@ -8,7 +8,13 @@ import type {
   ChatStartResult,
   ProviderId
 } from './ai'
-import type { Settings, SettingsPatch } from './settings'
+import type { Settings, SettingsPatch, WhisperModel } from './settings'
+import type {
+  VoiceProgressEvent,
+  VoiceStatus,
+  VoiceTranscribeInput,
+  VoiceTranscription
+} from './voice'
 
 export interface AppInfo {
   name: string
@@ -111,6 +117,13 @@ export interface OnykApi {
     retry: (input: ChatRetryInput) => Promise<ChatStartResult>
     cancel: (requestId: string) => Promise<boolean>
     onEvent: (listener: (event: ChatEvent) => void) => () => void
+  }
+  voice: {
+    status: (model: WhisperModel) => Promise<VoiceStatus>
+    prepare: (model: WhisperModel) => Promise<VoiceStatus>
+    transcribe: (input: VoiceTranscribeInput) => Promise<VoiceTranscription>
+    setMicrophoneConsent: (allowed: boolean) => Promise<boolean>
+    onProgress: (listener: (event: VoiceProgressEvent) => void) => () => void
   }
   actions: {
     openDataFolder: () => Promise<ActionResult>

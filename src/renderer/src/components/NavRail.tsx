@@ -1,7 +1,7 @@
 import type { IconName } from './Icon'
 import { Icon } from './Icon'
 
-export type WorkspaceView = 'deck' | 'chat' | 'providers'
+export type WorkspaceView = 'deck' | 'chat' | 'providers' | 'voice'
 export type AiRailState = 'ready' | 'alternate' | 'needs-key' | 'offline' | 'scanning'
 
 interface NavItem {
@@ -17,7 +17,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'deck', label: 'Command Deck', code: '01', icon: 'core', available: true },
   { id: 'chat', label: 'Neural Chat', code: '02', icon: 'chat', phase: 3, available: true },
   { id: 'providers', label: 'Providers', code: '04', icon: 'providers', phase: 4, available: true },
-  { id: 'voice', label: 'Voice Link', code: '05', icon: 'voice', phase: 5 },
+  { id: 'voice', label: 'Voice Link', code: '05', icon: 'voice', phase: 5, available: true },
   { id: 'operator', label: 'Operator', code: '06', icon: 'operator', phase: 6 },
   { id: 'memory', label: 'Memory', code: '07', icon: 'memory', phase: 7 },
   { id: 'automation', label: 'Automation', code: '08', icon: 'automation', phase: 8 },
@@ -69,7 +69,13 @@ export function NavRail({
               aria-current={isActive ? 'page' : undefined}
               onClick={() => {
                 if (isActive) return
-                if (item.available && (item.id === 'deck' || item.id === 'chat' || item.id === 'providers')) {
+                if (
+                  item.available &&
+                  (item.id === 'deck' ||
+                    item.id === 'chat' ||
+                    item.id === 'providers' ||
+                    item.id === 'voice')
+                ) {
                   onSelectView(item.id)
                   return
                 }
@@ -103,7 +109,7 @@ export function NavRail({
 
         <div className="nav-rail__build">
           <span>BUILD {version}</span>
-          <span>PHASE 03–04</span>
+          <span>PHASE 03–05</span>
         </div>
       </div>
     </aside>

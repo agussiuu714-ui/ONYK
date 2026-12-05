@@ -25,6 +25,9 @@ export interface ChatController {
   active: ChatConversation | null
   activeId: string | null
   busy: boolean
+  starting: boolean
+  stopping: boolean
+  streamingIds: string[]
   loading: boolean
   refreshList: () => Promise<void>
   select: (id: string) => Promise<void>
@@ -35,6 +38,9 @@ export interface ChatController {
   remove: (id: string) => Promise<void>
 }
 
+/** How long to wait for a cancelled request's terminal event before unblocking. */
+const CANCEL_FALLBACK_MS = 6000
+
 export function useChat(
   enabled: boolean,
   settings: Settings | null,
@@ -43,13 +49,16 @@ export function useChat(
   const [conversations, setConversations] = useState<ChatConversationSummary[]>([])
   const [active, setActive] = useState<ChatConversation | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [request, setRequest] = useState<ActiveRequest | null>(null)
+  const [requests, setRequests] = useState<ActiveRequest[]>([])
+  const [starting, setStarting] = useState(false)
+  const [stoppingId, setStoppingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   const activeIdRef = useRef<string | null>(null)
-  const requestRef = useRef<ActiveRequest | null>(null)
+  const requestsRef = useRef<ActiveRequest[]>([])
   const settingsRef = useRef<Settings | null>(settings)
   const notifyRef = useRef(notify)
+  const cancelTimers = useRef(new Map<string, number>())
 
   useEffect(() => {
     settingsRef.current = settings
@@ -58,6 +67,26 @@ export function useChat(
   useEffect(() => {
     notifyRef.current = notify
   }, [notify])
+
+  const commitRequests = useCallback((next: ActiveRequest[]): void => {
+    requestsRef.current = next
+    setRequests(next)
+  }, [])
+
+  const clearCancelTimer = useCallback((requestId: string): void => {
+    const timer = cancelTimers.current.get(requestId)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      cancelTimers.current.delete(requestId)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      for (const timer of cancelTimers.current.values()) window.clearTimeout(timer)
+      cancelTimers.current.clear()
+    }
+  }, [])
 
   const refreshList = useCallback(async (): Promise<void> => {
     if (!window.onyk) return
@@ -93,8 +122,9 @@ export function useChat(
 
   const handleEvent = useCallback((event: ChatEvent): void => {
     if (event.type === 'delta') {
-      const current = requestRef.current
-      if (current && current.requestId !== event.requestId) return
+      // Only apply deltas from a request we started. This keeps late packets
+      // from a cancelled or replaced request from corrupting another stream.
+      if (!requestsRef.current.some((item) => item.requestId === event.requestId)) return
       setActive((previous) => {
         if (!previous || previous.id !== event.conversationId) return previous
         let changed = false
@@ -108,14 +138,17 @@ export function useChat(
       return
     }
 
-    const current = requestRef.current
-    if (current && event.requestId !== current.requestId) return
+    const index = requestsRef.current.findIndex((item) => item.requestId === event.requestId)
+    if (index >= 0) {
+      const next = requestsRef.current.filter((item) => item.requestId !== event.requestId)
+      commitRequests(next)
+      setStoppingId((current) => (current === event.requestId ? null : current))
+    }
+    clearCancelTimer(event.requestId)
 
     setActive((previous) =>
       previous && previous.id === event.conversation.id ? event.conversation : previous
     )
-    setRequest(null)
-    requestRef.current = null
 
     if (event.type === 'error') {
       notifyRef.current('error', event.error)
@@ -124,7 +157,7 @@ export function useChat(
     }
 
     void refreshList()
-  }, [refreshList])
+  }, [clearCancelTimer, commitRequests, refreshList])
 
   useEffect(() => {
     if (!enabled || !window.onyk) return
@@ -150,23 +183,70 @@ export function useChat(
     }
   }, [enabled, handleEvent, select])
 
+  const cancelRequest = useCallback(
+    (request: ActiveRequest, options?: { silent?: boolean }): void => {
+      if (!window.onyk) return
+      setStoppingId(request.requestId)
+      clearCancelTimer(request.requestId)
+      const timer = window.setTimeout(() => {
+        cancelTimers.current.delete(request.requestId)
+        if (!requestsRef.current.some((item) => item.requestId === request.requestId)) return
+        commitRequests(requestsRef.current.filter((item) => item.requestId !== request.requestId))
+        setStoppingId(null)
+        void refreshList()
+        if (!options?.silent) {
+          notifyRef.current('warning', 'The provider did not confirm the stop. The link was reset.')
+        }
+      }, CANCEL_FALLBACK_MS)
+      cancelTimers.current.set(request.requestId, timer)
+
+      void window.onyk.chat
+        .cancel(request.requestId)
+        .then((accepted) => {
+          if (accepted) return
+          // The request already finished; release the UI immediately.
+          clearCancelTimer(request.requestId)
+          commitRequests(requestsRef.current.filter((item) => item.requestId !== request.requestId))
+          setStoppingId(null)
+          void refreshList()
+        })
+        .catch(() => {
+          clearCancelTimer(request.requestId)
+          commitRequests(requestsRef.current.filter((item) => item.requestId !== request.requestId))
+          setStoppingId(null)
+          void refreshList()
+        })
+    },
+    [clearCancelTimer, commitRequests, refreshList]
+  )
+
   const newChat = useCallback((): void => {
-    const current = requestRef.current
-    if (current && window.onyk) {
-      void window.onyk.chat.cancel(current.requestId).catch(() => undefined)
-    }
-    setRequest(null)
-    requestRef.current = null
+    if (starting) return
+    const currentId = activeIdRef.current
+    const current = currentId
+      ? requestsRef.current.find((item) => item.conversationId === currentId)
+      : undefined
+    if (current) cancelRequest(current, { silent: true })
     setActive(null)
     setActiveId(null)
     activeIdRef.current = null
-  }, [])
+  }, [cancelRequest, starting])
 
   const send = useCallback(
     async (content: string, options?: SendOptions): Promise<ChatStartResult> => {
       if (!window.onyk) throw new Error('The secure ONYK bridge is unavailable.')
-      if (requestRef.current) {
-        const error = new Error('A response is still streaming. Stop it before sending again.')
+      if (starting) {
+        const error = new Error('ONYK is still opening the previous request. Try again in a moment.')
+        notifyRef.current('warning', error.message)
+        throw error
+      }
+
+      const conversationId = activeIdRef.current
+      if (
+        conversationId &&
+        requestsRef.current.some((item) => item.conversationId === conversationId)
+      ) {
+        const error = new Error('A response is still streaming here. Stop it before sending again.')
         notifyRef.current('warning', error.message)
         throw error
       }
@@ -175,30 +255,36 @@ export function useChat(
       if (text.length === 0) throw new Error('Message is empty.')
 
       const input: ChatSendInput = { content: text }
-      if (activeIdRef.current) input.conversationId = activeIdRef.current
+      if (conversationId) input.conversationId = conversationId
       if (options?.providerId) input.providerId = options.providerId
       if (options?.model?.trim()) input.model = options.model.trim()
 
+      setStarting(true)
       try {
         const result = await window.onyk.chat.send(input)
         setActive(result.conversation)
         setActiveId(result.conversation.id)
         activeIdRef.current = result.conversation.id
-
         const nextRequest: ActiveRequest = {
           requestId: result.requestId,
           conversationId: result.conversation.id
         }
-        setRequest(nextRequest)
-        requestRef.current = nextRequest
+        commitRequests([
+          ...requestsRef.current.filter(
+            (item) => item.conversationId !== result.conversation.id
+          ),
+          nextRequest
+        ])
         void refreshList()
         return result
       } catch (error) {
         notifyRef.current('error', toMessage(error))
         throw error
+      } finally {
+        setStarting(false)
       }
     },
-    [refreshList]
+    [commitRequests, notifyRef, refreshList, starting]
   )
 
   const retry = useCallback(
@@ -206,12 +292,18 @@ export function useChat(
       if (!window.onyk) throw new Error('The secure ONYK bridge is unavailable.')
       const conversationId = activeIdRef.current
       if (!conversationId) throw new Error('Open a conversation before retrying.')
-      if (requestRef.current) {
-        const error = new Error('A response is still streaming. Stop it before retrying.')
+      if (starting) {
+        const error = new Error('ONYK is still opening the previous request. Try again in a moment.')
+        notifyRef.current('warning', error.message)
+        throw error
+      }
+      if (requestsRef.current.some((item) => item.conversationId === conversationId)) {
+        const error = new Error('A response is still streaming here. Stop it before retrying.')
         notifyRef.current('warning', error.message)
         throw error
       }
 
+      setStarting(true)
       try {
         const result = await window.onyk.chat.retry({
           conversationId,
@@ -225,37 +317,41 @@ export function useChat(
           requestId: result.requestId,
           conversationId: result.conversation.id
         }
-        setRequest(nextRequest)
-        requestRef.current = nextRequest
+        commitRequests([
+          ...requestsRef.current.filter(
+            (item) => item.conversationId !== result.conversation.id
+          ),
+          nextRequest
+        ])
         void refreshList()
         return result
       } catch (error) {
         notifyRef.current('error', toMessage(error))
         throw error
+      } finally {
+        setStarting(false)
       }
     },
-    [refreshList]
+    [commitRequests, notifyRef, refreshList, starting]
   )
 
   const cancel = useCallback(async (): Promise<void> => {
-    const current = requestRef.current
-    if (!current || !window.onyk) return
-    try {
-      await window.onyk.chat.cancel(current.requestId)
-    } catch {
-      // The request may already have completed.
-    }
-  }, [])
+    const currentId = activeIdRef.current
+    const current = currentId
+      ? requestsRef.current.find((item) => item.conversationId === currentId)
+      : undefined
+    if (!current) return
+    cancelRequest(current)
+  }, [cancelRequest])
 
   const remove = useCallback(
     async (id: string): Promise<void> => {
       if (!window.onyk) return
+      const current = requestsRef.current.find((item) => item.conversationId === id)
+      if (current) cancelRequest(current, { silent: true })
       try {
         await window.onyk.chat.delete(id)
-        if (requestRef.current?.conversationId === id) {
-          requestRef.current = null
-          setRequest(null)
-        }
+        commitRequests(requestsRef.current.filter((item) => item.conversationId !== id))
         if (activeIdRef.current === id) {
           setActive(null)
           setActiveId(null)
@@ -266,14 +362,21 @@ export function useChat(
         notifyRef.current('error', toMessage(error))
       }
     },
-    [refreshList]
+    [cancelRequest, commitRequests, refreshList]
   )
+
+  const activeRequest = activeId
+    ? requests.find((item) => item.conversationId === activeId)
+    : undefined
 
   return {
     conversations,
     active,
     activeId,
-    busy: request !== null,
+    busy: Boolean(activeRequest) || (activeId === null && starting),
+    starting,
+    stopping: Boolean(activeRequest && stoppingId === activeRequest.requestId),
+    streamingIds: requests.map((item) => item.conversationId),
     loading,
     refreshList,
     select,

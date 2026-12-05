@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { PROVIDER_IDS } from './ai'
 
-export const SETTINGS_VERSION = 2
+export const SETTINGS_VERSION = 3
 
 export const ACCENTS = ['cyan', 'azure', 'violet'] as const
 export type Accent = (typeof ACCENTS)[number]
@@ -34,6 +34,32 @@ const endpoint = (fallback: string, label: string) =>
     .refine((value) => /^https?:\/\//i.test(value), `Use an http:// or https:// ${label} URL`)
     .default(fallback)
 
+export const WHISPER_MODELS = ['tiny', 'base', 'small'] as const
+export type WhisperModel = (typeof WHISPER_MODELS)[number]
+
+export const WHISPER_MODEL_LABELS: Record<WhisperModel, string> = {
+  tiny: 'Whisper Tiny — fastest, lighter Indonesian accuracy',
+  base: 'Whisper Base — balanced speed and Indonesian accuracy',
+  small: 'Whisper Small — best Indonesian accuracy, slower on CPU'
+}
+
+export const VOICE_LANGUAGES = ['indonesian', 'english', 'auto'] as const
+export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number]
+
+const voiceSchema = z.object({
+  enabled: z.boolean().default(false),
+  wakeWord: z.boolean().default(false),
+  wakePhrase: z.string().trim().min(2).max(48).default('onyk'),
+  autoSpeak: z.boolean().default(true),
+  autoSend: z.boolean().default(true),
+  voiceURI: z.string().trim().max(400).default(''),
+  rate: z.number().min(0.5).max(2).default(1),
+  pitch: z.number().min(0.5).max(1.8).default(1.05),
+  volume: z.number().min(0).max(1).default(1),
+  whisperModel: z.enum(WHISPER_MODELS).default('base'),
+  language: z.enum(VOICE_LANGUAGES).default('indonesian')
+})
+
 const aiSchema = z.object({
   activeProviderId: z.enum(PROVIDER_IDS).default('ollama'),
   ollamaBaseUrl: endpoint('http://127.0.0.1:11434', 'Ollama'),
@@ -56,7 +82,8 @@ export const settingsSchema = z.object({
   }),
   window: windowSchema.default({ alwaysOnTop: false }),
   startup: startupSchema.default({ launchAtLogin: false }),
-  ai: aiSchema.default(aiSchema.parse({}))
+  ai: aiSchema.default(aiSchema.parse({})),
+  voice: voiceSchema.default(voiceSchema.parse({}))
 })
 
 export type Settings = z.infer<typeof settingsSchema>
@@ -65,6 +92,7 @@ export type SettingsPatch = {
   window?: Partial<Settings['window']>
   startup?: Partial<Settings['startup']>
   ai?: Partial<Settings['ai']>
+  voice?: Partial<Settings['voice']>
 }
 
 export const DEFAULT_SETTINGS: Settings = settingsSchema.parse({})
@@ -82,7 +110,8 @@ export function mergeSettings(base: Settings, patch: unknown): Settings {
     appearance: mergeSection(base.appearance, patch.appearance),
     window: mergeSection(base.window, patch.window),
     startup: mergeSection(base.startup, patch.startup),
-    ai: mergeSection(base.ai, patch.ai)
+    ai: mergeSection(base.ai, patch.ai),
+    voice: mergeSection(base.voice, patch.voice)
   }
 
   return settingsSchema.parse(merged)

@@ -5,7 +5,7 @@
 ONYK is a long-lived personal assistant. The architecture therefore optimises for **trust,
 recoverability and extension**, not for getting a chat box on screen as fast as possible.
 
-The delivered foundation (Phases 1–4) provides:
+The delivered foundation (Phases 1–5) provides:
 
 - a reliable desktop process,
 - a renderer that cannot reach the operating system directly,
@@ -13,6 +13,7 @@ The delivered foundation (Phases 1–4) provides:
 - durable local state, including encrypted provider credentials,
 - streaming neural chat with provider-neutral conversation history,
 - hybrid routing across local and cloud model runtimes,
+- offline Indonesian speech recognition, push-to-talk, wake word and spoken replies,
 - honest status reporting,
 - a release gate that proves the app actually launches.
 
@@ -34,6 +35,8 @@ The delivered foundation (Phases 1–4) provides:
 │  chat-service.ts streaming requests, retry, cancel, persistence  │
 │  conversations   durable provider-neutral history                │
 │  credentials     safeStorage-encrypted provider keys             │
+│  whisper-service local Whisper model cache and transcription     │
+│  permissions.ts  session-scoped microphone consent broker        │
 │  security.ts     CSP, permission, download and media policy      │
 │  logger.ts       rolling log + secret redaction                  │
 │  diagnostics.ts  credential-free support report                  │
@@ -52,7 +55,7 @@ The delivered foundation (Phases 1–4) provides:
 │                                                                  │
 │  React 19 control surface                                       │
 │  Canvas 2D AI core                                              │
-│  Command deck, neural chat, providers, telemetry, settings       │
+│  Command deck, neural chat, providers, voice, telemetry, settings│
 │  No filesystem, shell, credentials or direct provider access     │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -66,11 +69,14 @@ The delivered foundation (Phases 1–4) provides:
 5. Paths, logger, settings store, window-state store, credential vault and conversation store are
    created.
 6. The provider service and chat service are wired to the settings and credential layers.
-7. The session is hardened before the window exists.
-8. IPC handlers are registered, including typed AI and chat operations.
-9. The main window is created, restored and shown when ready to paint.
-10. Settings are applied to the native window and login-item behaviour.
-11. In smoke mode, the probe waits for the renderer to settle, captures evidence and exits.
+7. The permission broker and local Whisper service are created; Whisper models are cached under the
+   app data directory and loaded lazily on first use.
+8. The session is hardened before the window exists, using the permission broker as the only
+   microphone gate.
+9. IPC handlers are registered, including typed AI, chat and voice operations.
+10. The main window is created, restored and shown when ready to paint.
+11. Settings are applied to the native window and login-item behaviour.
+12. In smoke mode, the probe waits for the renderer to settle, captures evidence and exits.
 
 If startup state cannot be read, ONYK logs the fault, quarantines invalid files and continues with
 safe defaults instead of showing a blank window.
@@ -90,8 +96,11 @@ These are non-negotiable for every later phase.
    shape before using it. Settings additionally use a Zod schema and prototype-pollution guards.
 5. **The window cannot become a browser.** New windows, webviews and navigation away from the app
    are denied. Downloads are denied.
-6. **Permissions are denied by default.** Camera, microphone, notifications, geolocation and display
-   capture are all blocked in Phase 1. Voice will add an explicit, visible consent flow later.
+6. **Permissions are denied by default.** Camera, notifications, geolocation and display capture
+   remain blocked. Microphone access is the single exception: the renderer must call
+   `voice.setMicrophoneConsent(true)` after an explicit user action, the broker is session-scoped,
+   and the permission handler additionally checks the sender window and trusted ONYK origin. Consent
+   is revoked on disarm and on quit.
 7. **CSP is applied in two places.** A build-time meta policy covers `file://` documents; the main
    process also sets the full policy as a response header. `frame-ancestors` is header-only because
    Chromium ignores it in meta tags.
@@ -115,6 +124,7 @@ Channels are centralised in `src/shared/channels.ts`. The renderer-facing surfac
 | `system` | telemetry sample, Ollama probe |
 | `ai` | list/refresh/test providers, set/clear key (key never returned) |
 | `chat` | list/get/delete conversations, send, retry, cancel, typed event stream |
+| `voice` | model status/prepare, PCM transcription, microphone consent, progress subscription |
 | `actions` | open data folder, open log folder, copy diagnostics |
 
 Window state, settings and chat events are pushed from main to renderer. All other operations are
@@ -124,6 +134,11 @@ Chat streaming does not use a generic event bus. It uses one dedicated typed cha
 (`chat:event`) carrying a request ID, conversation ID and message ID, plus explicit cancellation.
 This keeps a compromised renderer from listening to unrelated traffic and lets main reject stale
 requests.
+
+Voice audio crosses IPC as raw mono Float32 PCM plus its sample rate. Main validates the sample
+rate, caps clip length, resamples to 16 kHz and only accepts the known Whisper model and language
+identifiers. Model download progress arrives on a dedicated `voice:progress` channel. No audio is
+written to disk; the model cache contains only downloaded model weights.
 
 ## Persistence and recovery
 
@@ -159,6 +174,13 @@ empty and quarantined when malformed.
 `main.log` rotates at 2 MB with three archives. Logging failures never crash the app. Error objects
 are serialised explicitly instead of relying on `JSON.stringify(error)`.
 
+### Voice models
+
+Whisper weights are cached under `<userData>/models/Xenova/whisper-<size>`. The first use of a model
+needs network access to Hugging Face; later transcriptions load from the cache and work offline.
+ONYK never writes captured audio to disk. The default recogniser is `whisper-base` with Indonesian
+language; Tiny is offered for slower CPUs and Small for better accuracy.
+
 ## Renderer design
 
 - **Design tokens** in `styles/tokens.css` define surfaces, type, spacing, accents and easing.
@@ -175,6 +197,10 @@ are serialised explicitly instead of relying on `JSON.stringify(error)`.
   never constructs a provider request or touches a key.
 - **Providers** shows metadata and connection state only. Saving a key sends it once to main, which
   encrypts it and returns updated metadata. The input is cleared immediately.
+- **Voice Link** owns the microphone lifecycle. It arms consent, captures mono PCM through Web Audio,
+  detects silence, sends clips to main for local Whisper transcription and renders the
+  listening/transcribing/speaking states. Spoken replies use the browser `speechSynthesis` engine
+  with a female Indonesian preference; wake-word polling and command routing live in the same hook.
 - **Settings** never mutate renderer state directly. They call the bridge, and main returns the
   authoritative settings object. A pushed `settings:changed` event keeps multiple windows in sync.
 - **Panels** are intentionally plain React; there is no state library. Local state is enough and
@@ -193,13 +219,17 @@ are serialised explicitly instead of relying on `JSON.stringify(error)`.
 - Adding another runtime means adding an adapter and a provider ID; chat storage and UI do not need
   to change.
 
-### Voice (Phase 5, next)
+### Voice (Phase 5, delivered)
 
-- Microphone permission is requested only after explicit user action.
-- Push-to-talk and wake-word state are visible in the core and status rail.
-- Speech-to-text can run locally (for example a whisper.cpp sidecar) or through a configured
-  provider; the same adapter boundary applies.
-- Spoken output uses a separate audio session with a mute control.
+- `src/main/whisper-service.ts` runs `@huggingface/transformers` inside Electron's Node context and
+  exposes model status/prepare plus 16 kHz transcription over IPC.
+- `src/main/permissions.ts` is a session-only consent broker; `security.ts` allows microphone only
+  for the trusted renderer after consent.
+- `src/renderer/src/hooks/useVoice.ts` owns capture, silence detection, push-to-talk, wake-word
+  polling, female TTS and command routing.
+- Models are cached under the app data directory, so later recognition is fully offline.
+- Audio never leaves the machine unless the resulting text is sent to the active chat provider.
+- Spoken output stays in the renderer and can be muted or interrupted independently of recognition.
 
 ### Operator (Phase 6)
 
@@ -233,17 +263,24 @@ are serialised explicitly instead of relying on `JSON.stringify(error)`.
 | Providers | Mocked HTTP: Ollama NDJSON, OpenAI SSE, single completion, auth errors, abort |
 | Live runtime | Opt-in `ONYK_LIVE_OLLAMA=1 npm test`: probes a real Ollama instance and streams a reply |
 | Chat | Mocked HTTP: streaming, context, retry, cancellation, failure persistence, missing key |
+| Voice | Vitest: wake-word aliases, Indonesian commands, settings merge/defaults |
+| Voice runtime | Electron + local Whisper smoke check: model loads through the CJS build and returns a transcript |
 | Storage | Encrypted vault, ciphertext non-disclosure, conversation round-trip, quarantine |
 | Compile | `tsc --noEmit` across main, preload, renderer and tests |
 | Build | electron-vite production build |
-| Launch | `npm run smoke`: real Electron, isolated profile, deck + chat + providers render, console check, screenshots |
+| Launch | `npm run smoke`: real Electron, isolated profile, deck + chat + providers + voice render, voice IPC probe, console check, screenshots |
 | Packaging | `npm run dist:win` installs an NSIS artifact for manual inspection |
 
 Later phases add permission/consent tests, operator audit tests and automation dry-run tests.
 
-## Known limits at Phase 3/4
+## Known limits at Phase 5
 
-- Voice, memory, web access, computer operation and automation are not implemented yet.
+- Memory, web access, computer operation and automation are not implemented yet.
+- Wake-word detection runs in short polling windows with the selected Whisper model. It is
+  functional but costs CPU on slow machines; push-to-talk is the lighter path.
+- Local Whisper downloads its model from Hugging Face on first use. That first run is not offline.
+- Spoken output depends on the Windows voices installed on the machine. ONYK prefers an Indonesian
+  female voice but cannot install one.
 - Ollama probing is read-only and only checks reachability, version and installed models. When the
   configured model is not installed, the first installed chat model is adopted so the next message
   does not fail with “model not found”.

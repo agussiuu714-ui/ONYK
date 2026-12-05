@@ -3,6 +3,7 @@ import type { AiProviderInfo, ChatMessage, ProviderId } from '@shared/ai'
 import { PROVIDER_IDS } from '@shared/ai'
 import type { Settings, SettingsPatch } from '@shared/settings'
 import type { ChatController } from '../hooks/useChat'
+import type { VoiceController } from '../hooks/useVoice'
 import { formatClock, formatRelativeTime } from '../lib/format'
 import {
   modelPatch,
@@ -18,6 +19,7 @@ interface ChatViewProps {
   settings: Settings
   providers: AiProviderInfo[]
   chat: ChatController
+  voice: VoiceController
   onUpdate: (patch: SettingsPatch) => Promise<void>
   onOpenProviders: () => void
 }
@@ -28,7 +30,16 @@ const SUGGESTIONS = [
   'Jelaskan arsitektur keamanan ONYK secara singkat.'
 ]
 
-export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders }: ChatViewProps) {
+const MAX_COMPOSER_HEIGHT = 148
+
+export function ChatView({
+  settings,
+  providers,
+  chat,
+  voice,
+  onUpdate,
+  onOpenProviders
+}: ChatViewProps) {
   const providerId = settings.ai.activeProviderId
   const provider = providers.find((item) => item.id === providerId)
   const model = providerModel(settings, providerId)
@@ -36,6 +47,8 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
   const [input, setInput] = useState('')
   const [modelDraft, setModelDraft] = useState(model)
   const [armedDelete, setArmedDelete] = useState<string | null>(null)
+  const [atBottom, setAtBottom] = useState(true)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const stickToBottom = useRef(true)
@@ -50,6 +63,12 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
     return () => window.clearTimeout(timer)
   }, [armedDelete])
 
+  useEffect(() => {
+    if (!copiedId) return
+    const timer = window.setTimeout(() => setCopiedId(null), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copiedId])
+
   const lastMessage = chat.active?.messages[chat.active.messages.length - 1]
   const lastContent = lastMessage?.content ?? ''
 
@@ -61,9 +80,53 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
 
   useEffect(() => {
     stickToBottom.current = true
+    setAtBottom(true)
     const element = scrollRef.current
     if (element) element.scrollTop = element.scrollHeight
   }, [chat.active?.id])
+
+  useEffect(() => {
+    const element = textareaRef.current
+    if (!element) return
+    element.style.height = 'auto'
+    element.style.height = `${Math.min(element.scrollHeight, MAX_COMPOSER_HEIGHT)}px`
+  }, [input])
+
+  const spokenRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    for (const message of chat.active?.messages ?? []) {
+      if (message.status === 'complete') spokenRef.current.add(message.id)
+    }
+  }, [chat.active?.id])
+
+  useEffect(() => {
+    const message = chat.active?.messages[chat.active.messages.length - 1]
+    if (!message || message.role !== 'assistant' || message.status !== 'complete') return
+    if (spokenRef.current.has(message.id)) return
+    spokenRef.current.add(message.id)
+    if (!settings.voice.autoSpeak) return
+    if (message.content.trim().length === 0) return
+    voice.speak(message.content)
+  }, [chat.active?.messages, settings.voice.autoSpeak, voice])
+
+  useEffect(() => {
+    if (!voice.dictation) return
+    const text = voice.dictation.text.trim()
+    voice.clearDictation()
+    if (text.length === 0) return
+    setInput((current) => (current.trim().length > 0 ? `${current.trim()} ${text}` : text))
+    stickToBottom.current = true
+    window.requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [voice.dictation, voice.clearDictation])
+
+  const holdMic = (): void => {
+    void voice.startPushToTalk()
+  }
+
+  const releaseMic = (): void => {
+    voice.stopPushToTalk()
+  }
 
   const models = useMemo(() => {
     const values = [modelDraft, ...(provider?.models ?? [])].filter(
@@ -94,7 +157,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
 
   const handleSend = async (): Promise<void> => {
     const text = input.trim()
-    if (text.length === 0 || chat.busy) return
+    if (text.length === 0 || chat.busy || chat.starting) return
 
     const chosenModel = modelDraft.trim() || model
     setInput('')
@@ -111,7 +174,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
   }
 
   const handleRetry = async (): Promise<void> => {
-    if (chat.busy) return
+    if (chat.busy || chat.starting) return
     stickToBottom.current = true
     try {
       await chat.retry({ providerId, model: modelDraft.trim() || model })
@@ -134,6 +197,23 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
     await chat.remove(id)
   }
 
+  const copyMessage = async (message: ChatMessage): Promise<void> => {
+    if (!navigator.clipboard?.writeText) return
+    try {
+      await navigator.clipboard.writeText(message.content)
+      setCopiedId(message.id)
+    } catch {
+      // Clipboard access can be denied; the reply stays selectable in the UI.
+    }
+  }
+
+  const jumpToBottom = (): void => {
+    stickToBottom.current = true
+    setAtBottom(true)
+    const element = scrollRef.current
+    if (element) element.scrollTop = element.scrollHeight
+  }
+
   const needsConfiguration =
     provider?.status === 'needs-key' || provider?.status === 'offline' || !provider
 
@@ -148,6 +228,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
             onClick={chat.newChat}
             aria-label="Start a new conversation"
             title="New conversation"
+            disabled={chat.starting}
           >
             <Icon name="plus" size={14} />
           </button>
@@ -161,6 +242,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
           ) : (
             chat.conversations.map((conversation, index) => {
               const active = conversation.id === chat.activeId
+              const streaming = chat.streamingIds.includes(conversation.id)
               return (
                 <div
                   key={conversation.id}
@@ -178,7 +260,14 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
                     <span className="chat-history-item__text">
                       <span className="chat-history-item__title">{conversation.title}</span>
                       <span className="chat-history-item__meta">
-                        {formatRelativeTime(conversation.updatedAt)} · {conversation.messageCount} MSG
+                        {streaming ? (
+                          <span className="chat-history-item__live">STREAMING</span>
+                        ) : (
+                          <>
+                            {formatRelativeTime(conversation.updatedAt)} · {conversation.messageCount}{' '}
+                            MSG
+                          </>
+                        )}
                       </span>
                     </span>
                   </button>
@@ -213,7 +302,9 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
             <span className="eyebrow">NEURAL CHAT // PHASE 03</span>
             <h2 className="chat__title">{chat.active?.title ?? 'New neural link'}</h2>
             <div className="chat__meta">
-              <span className={`status-dot status-dot--${providerStatusTone(provider?.status ?? 'unknown')}`} />
+              <span
+                className={`status-dot status-dot--${providerStatusTone(provider?.status ?? 'unknown')}`}
+              />
               <span>
                 {provider
                   ? `${providerLabel(settings, provider.id)} · ${providerStatusLabel(provider)}`
@@ -221,11 +312,12 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
               </span>
               <span className="chat__meta-sep">/</span>
               <span>{model || 'MODEL UNSET'}</span>
-              {chat.busy ? (
+              {chat.busy || chat.starting ? (
                 <>
                   <span className="chat__meta-sep">/</span>
                   <span className="chat__streaming">
-                    <span className="chat__stream-dot" /> STREAMING
+                    <span className="chat__stream-dot" />{' '}
+                    {chat.stopping ? 'STOPPING' : chat.starting ? 'OPENING LINK' : 'STREAMING'}
                   </span>
                 </>
               ) : null}
@@ -238,7 +330,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
               <select
                 value={providerId}
                 onChange={(event) => changeProvider(event.target.value as ProviderId)}
-                disabled={chat.busy}
+                disabled={chat.busy || chat.starting}
               >
                 {PROVIDER_IDS.map((id) => (
                   <option key={id} value={id}>
@@ -256,7 +348,7 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
                 list="onyk-model-options"
                 spellCheck={false}
                 autoComplete="off"
-                disabled={chat.busy}
+                disabled={chat.busy || chat.starting}
                 onChange={(event) => setModelDraft(event.target.value)}
                 onBlur={() => void commitModel()}
                 onKeyDown={(event) => {
@@ -273,7 +365,11 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
               </datalist>
             </label>
 
-            <button type="button" className="button button--ghost chat__providers-button" onClick={onOpenProviders}>
+            <button
+              type="button"
+              className="button button--ghost chat__providers-button"
+              onClick={onOpenProviders}
+            >
               <Icon name="providers" size={13} />
               Providers
             </button>
@@ -286,8 +382,9 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
           onScroll={() => {
             const element = scrollRef.current
             if (!element) return
-            stickToBottom.current =
-              element.scrollHeight - element.scrollTop - element.clientHeight < 90
+            const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 90
+            stickToBottom.current = nearBottom
+            setAtBottom(nearBottom)
           }}
         >
           {chat.active && chat.active.messages.length > 0 ? (
@@ -296,7 +393,9 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
                 key={message.id}
                 message={message}
                 onRetry={() => void handleRetry()}
-                canRetry={!chat.busy}
+                onCopy={() => void copyMessage(message)}
+                copied={copiedId === message.id}
+                canRetry={!chat.busy && !chat.starting}
               />
             ))
           ) : (
@@ -344,6 +443,13 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
           ) : null}
         </div>
 
+        {!atBottom ? (
+          <button type="button" className="chat__jump" onClick={jumpToBottom}>
+            <Icon name="chevron" size={13} />
+            Latest
+          </button>
+        ) : null}
+
         <form
           className="chat__composer"
           onSubmit={(event) => {
@@ -355,8 +461,12 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
             <textarea
               ref={textareaRef}
               value={input}
-              rows={2}
-              placeholder="Message ONYK… Enter to send, Shift+Enter for a new line"
+              rows={1}
+              placeholder={
+                chat.busy
+                  ? 'ONYK is responding — press Stop to interrupt'
+                  : 'Message ONYK… Enter to send, Shift+Enter for a new line'
+              }
               aria-label="Chat message"
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
@@ -370,19 +480,57 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
               <span className="chat__hint">
                 <Icon name="shield" size={11} /> KEYS STAY IN THE MAIN PROCESS
               </span>
+
+              <div className="chat__voice-controls">
+                {voice.speaking ? (
+                  <button
+                    type="button"
+                    className="chat__voice-btn chat__voice-btn--stop"
+                    onClick={voice.stopSpeaking}
+                    aria-label="Stop spoken reply"
+                    title="Stop spoken reply"
+                  >
+                    <Icon name="stop" size={13} />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`chat__voice-btn${voice.state === 'listening' ? ' is-live' : ''}${
+                    voice.armed ? ' is-armed' : ''
+                  }`}
+                  onPointerDown={(event) => {
+                    event.preventDefault()
+                    holdMic()
+                  }}
+                  onPointerUp={releaseMic}
+                  onPointerLeave={releaseMic}
+                  onPointerCancel={releaseMic}
+                  aria-label="Hold to talk"
+                  title="Hold to talk (local Whisper)"
+                >
+                  <Icon name="voice" size={14} />
+                </button>
+              </div>
+
               {chat.busy ? (
-                <button type="button" className="button button--danger" onClick={() => void chat.cancel()}>
+                <button
+                  type="button"
+                  className="button button--danger"
+                  onClick={() => void chat.cancel()}
+                  disabled={chat.stopping}
+                >
                   <Icon name="stop" size={12} />
-                  Stop
+                  {chat.stopping ? 'Stopping…' : 'Stop'}
                 </button>
               ) : (
                 <button
                   type="submit"
                   className="button button--primary"
-                  disabled={input.trim().length === 0}
+                  disabled={input.trim().length === 0 || chat.starting || needsConfiguration}
+                  title={needsConfiguration ? 'Configure a working provider first' : undefined}
                 >
                   <Icon name="send" size={13} />
-                  Send
+                  {chat.starting ? 'Opening…' : 'Send'}
                 </button>
               )}
             </div>
@@ -396,10 +544,12 @@ export function ChatView({ settings, providers, chat, onUpdate, onOpenProviders 
 interface MessageBubbleProps {
   message: ChatMessage
   canRetry: boolean
+  copied: boolean
   onRetry: () => void
+  onCopy: () => void
 }
 
-function MessageBubble({ message, canRetry, onRetry }: MessageBubbleProps) {
+function MessageBubble({ message, canRetry, copied, onRetry, onCopy }: MessageBubbleProps) {
   const isUser = message.role === 'user'
   const empty = message.content.trim().length === 0
   const time = formatClock(new Date(message.createdAt))
@@ -412,8 +562,12 @@ function MessageBubble({ message, canRetry, onRetry }: MessageBubbleProps) {
           <span className="chat-message__model">{message.model}</span>
         ) : null}
         <span className="chat-message__time">{time}</span>
-        {message.status === 'streaming' ? <span className="chat-message__state">STREAMING</span> : null}
-        {message.status === 'cancelled' ? <span className="chat-message__state">STOPPED</span> : null}
+        {message.status === 'streaming' ? (
+          <span className="chat-message__state">STREAMING</span>
+        ) : null}
+        {message.status === 'cancelled' ? (
+          <span className="chat-message__state">STOPPED</span>
+        ) : null}
       </header>
 
       <div className="chat-message__body">
@@ -423,6 +577,8 @@ function MessageBubble({ message, canRetry, onRetry }: MessageBubbleProps) {
             <span />
             <span />
           </span>
+        ) : empty && message.status === 'cancelled' ? (
+          <span className="chat-message__placeholder">Stopped before the reply started.</span>
         ) : empty ? (
           <span className="chat-message__placeholder">No content.</span>
         ) : (
@@ -445,6 +601,17 @@ function MessageBubble({ message, canRetry, onRetry }: MessageBubbleProps) {
       {!isUser && message.status === 'complete' ? (
         <footer className="chat-message__foot">
           <span>{message.model ?? 'provider default'}</span>
+          <button type="button" className="chat-message__copy" onClick={onCopy}>
+            <Icon name="copy" size={10} /> {copied ? 'Copied' : 'Copy'}
+          </button>
+        </footer>
+      ) : null}
+
+      {!isUser && message.status === 'cancelled' && canRetry ? (
+        <footer className="chat-message__foot chat-message__foot--regen">
+          <button type="button" className="chat-message__retry" onClick={onRetry}>
+            <Icon name="refresh" size={11} /> Regenerate
+          </button>
         </footer>
       ) : null}
     </article>

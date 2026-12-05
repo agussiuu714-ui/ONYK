@@ -10,7 +10,7 @@ import type {
   ProviderId
 } from '../shared/ai'
 import { IPC } from '../shared/channels'
-import type { Settings, SettingsPatch } from '../shared/settings'
+import type { Settings, SettingsPatch, WhisperModel } from '../shared/settings'
 import type {
   ActionResult,
   AppInfo,
@@ -20,6 +20,12 @@ import type {
   SystemStatus,
   WindowStateInfo
 } from '../shared/types'
+import type {
+  VoiceProgressEvent,
+  VoiceStatus,
+  VoiceTranscribeInput,
+  VoiceTranscription
+} from '../shared/voice'
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T): void => {
@@ -79,6 +85,18 @@ const api: OnykApi = {
       ipcRenderer.invoke(IPC.chatRetry, input) as Promise<ChatStartResult>,
     cancel: (requestId: string) => ipcRenderer.invoke(IPC.chatCancel, requestId) as Promise<boolean>,
     onEvent: (listener: (event: ChatEvent) => void) => subscribe(IPC.chatEvent, listener)
+  },
+  voice: {
+    status: (model: WhisperModel) =>
+      ipcRenderer.invoke(IPC.voiceStatus, model) as Promise<VoiceStatus>,
+    prepare: (model: WhisperModel) =>
+      ipcRenderer.invoke(IPC.voicePrepare, model) as Promise<VoiceStatus>,
+    transcribe: (input: VoiceTranscribeInput) =>
+      ipcRenderer.invoke(IPC.voiceTranscribe, input) as Promise<VoiceTranscription>,
+    setMicrophoneConsent: (allowed: boolean) =>
+      ipcRenderer.invoke(IPC.voiceSetMicConsent, allowed) as Promise<boolean>,
+    onProgress: (listener: (event: VoiceProgressEvent) => void) =>
+      subscribe(IPC.voiceProgress, listener)
   },
   actions: {
     openDataFolder: () => ipcRenderer.invoke(IPC.actionsOpenData) as Promise<ActionResult>,

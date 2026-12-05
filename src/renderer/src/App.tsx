@@ -14,11 +14,14 @@ import { SettingsPanel } from './components/SettingsPanel'
 import { StatusRail } from './components/StatusRail'
 import { TitleBar } from './components/TitleBar'
 import { ToastHost, type ToastMessage, type ToastTone } from './components/ToastHost'
+import { VoiceView } from './components/VoiceView'
 import { COMMANDS } from './data/commands'
 import { useChat } from './hooks/useChat'
 import { useClock, useSystemReducedMotion } from './hooks/useClock'
 import { useOllamaStatus, useSystemStatus } from './hooks/useRuntime'
+import { useVoice } from './hooks/useVoice'
 import { formatClock, formatGigabytes, percent } from './lib/format'
+import type { VoiceCommand } from './lib/voice-commands'
 
 type Overlay = 'settings' | 'roadmap' | null
 type FolderAction = 'logs' | 'data'
@@ -88,6 +91,16 @@ export default function App() {
   }, [])
 
   const chat = useChat(Boolean(info), settings, addToast)
+
+  const voiceCommandRef = useRef<(command: Exclude<VoiceCommand, null>) => void>(() => undefined)
+  const voice = useVoice({
+    settings,
+    chat,
+    notify: addToast,
+    addActivity,
+    onView: setView,
+    onVoiceCommand: (command) => voiceCommandRef.current(command)
+  })
 
   useEffect(() => {
     if (!window.onyk) {
@@ -278,6 +291,64 @@ export default function App() {
     setRoadmapPhase(phase)
     setOverlay('roadmap')
   }
+
+  useEffect(() => {
+    voiceCommandRef.current = (command) => {
+      switch (command) {
+        case 'chat':
+          setView('chat')
+          addActivity('command', 'VOICE COMMAND', 'Neural Chat opened by voice.')
+          return
+        case 'providers':
+          setView('providers')
+          addActivity('command', 'VOICE COMMAND', 'Provider Matrix opened by voice.')
+          return
+        case 'voice':
+          setView('voice')
+          addActivity('command', 'VOICE COMMAND', 'Voice Link opened by voice.')
+          return
+        case 'settings':
+          setOverlay('settings')
+          addActivity('command', 'VOICE COMMAND', 'System config opened by voice.')
+          return
+        case 'status': {
+          const active = providers.find((provider) => provider.active)
+          const summary = system
+            ? `CPU ${percent(system.cpuLoad)} persen, memori ${formatGigabytes(
+                system.memoryUsed
+              )} terpakai, ${
+                active ? `${active.label} ${active.status === 'ready' ? 'siap' : 'belum siap'}` : 'belum ada provider aktif'
+              }.`
+            : 'Telemetri masih disiapkan.'
+          addToast(active?.status === 'ready' ? 'success' : 'info', summary)
+          voice.speak(summary)
+          return
+        }
+        case 'new-chat':
+          chat.newChat()
+          addToast('info', 'Percakapan baru disiapkan.')
+          return
+        case 'stop':
+          voice.stopSpeaking()
+          if (chat.busy) void chat.cancel()
+          return
+        case 'mute':
+          if (!voice.muted) voice.toggleMute()
+          return
+        case 'unmute':
+          if (voice.muted) voice.toggleMute()
+          return
+        case 'fullscreen':
+          void toggleFullscreen()
+          return
+        case 'send':
+          addToast('info', 'Use the composer Send button to transmit the transcript.')
+          return
+        default:
+          return
+      }
+    }
+  }, [addActivity, addToast, chat, providers, system, toggleFullscreen, voice])
 
   const openProviders = (): void => {
     setOverlay(null)
@@ -478,13 +549,14 @@ export default function App() {
               <>
                 <div className="workspace__hero">
                   <div>
-                    <span className="eyebrow">COMMAND DECK // PHASE 03–04</span>
+                    <span className="eyebrow">COMMAND DECK // PHASE 03–05</span>
                     <h1 className="workspace__title">
                       Neural link online. <span>Hybrid intelligence ready.</span>
                     </h1>
                     <p className="workspace__subtitle">
-                      Ask ONYK anything in Neural Chat. Local Ollama, DeepSeek and your own
-                      OpenAI-compatible endpoint share one persistent conversation.
+                      Ask ONYK anything in Neural Chat, or talk to it with the local Whisper Voice
+                      Link. Local Ollama, DeepSeek and your own OpenAI-compatible endpoint share one
+                      persistent conversation.
                     </p>
                   </div>
 
@@ -518,9 +590,12 @@ export default function App() {
                 settings={settings}
                 providers={providers}
                 chat={chat}
+                voice={voice}
                 onUpdate={updateSettings}
                 onOpenProviders={openProviders}
               />
+            ) : view === 'voice' && settings ? (
+              <VoiceView settings={settings} voice={voice} onUpdate={updateSettings} />
             ) : view === 'providers' && settings ? (
               <ProvidersView
                 settings={settings}
@@ -587,7 +662,7 @@ export default function App() {
           </span>
           <span>{activeRouteStatus}</span>
           <span>NO CREDENTIALS IN RENDERER</span>
-          <span>PHASE 03–04 // {info?.electron ? `ELECTRON ${info.electron}` : 'INITIALISING'}</span>
+          <span>PHASE 03–05 // {info?.electron ? `ELECTRON ${info.electron}` : 'INITIALISING'}</span>
           <span className="status-strip__clock">{formatClock(now)}</span>
         </footer>
       </div>

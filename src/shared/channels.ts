@@ -32,6 +32,12 @@ export const IPC = {
   chatCancel: 'chat:cancel',
   chatEvent: 'chat:event',
 
+  voiceStatus: 'voice:status',
+  voicePrepare: 'voice:prepare',
+  voiceTranscribe: 'voice:transcribe',
+  voiceSetMicConsent: 'voice:set-mic-consent',
+  voiceProgress: 'voice:progress',
+
   actionsOpenData: 'actions:open-data-folder',
   actionsOpenLogs: 'actions:open-logs-folder',
   actionsCopyDiagnostics: 'actions:copy-diagnostics',

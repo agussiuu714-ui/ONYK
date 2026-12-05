@@ -29,6 +29,8 @@ interface ViewCheck {
   chat: boolean
   providers: boolean
   providerCards: number
+  voice: boolean
+  voiceMic: boolean
 }
 
 /**
@@ -41,6 +43,7 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
   const screenshotPath = join(outputDir, 'onyk-smoke.png')
   const chatScreenshotPath = join(outputDir, 'onyk-smoke-chat.png')
   const providersScreenshotPath = join(outputDir, 'onyk-smoke-providers.png')
+  const voiceScreenshotPath = join(outputDir, 'onyk-smoke-voice.png')
   const resultPath = join(outputDir, 'smoke-result.json')
   const issues: ConsoleIssue[] = []
   let finished = false
@@ -128,12 +131,28 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
       `document.querySelectorAll('.provider-card').length`
     )) as number
 
-    return { chat, providers, providerCards }
+    const voiceClicked = await clickNav('Voice Link')
+    const voice = voiceClicked && (await waitForSelector('.voice'))
+    const voiceMic = voice && (await waitForSelector('.voice-mic'))
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await saveScreenshot(voiceScreenshotPath)
+
+    return { chat, providers, providerCards, voice, voiceMic }
+  }
+
+  const checkVoiceBridge = async (): Promise<{ engine?: string; model?: string; cacheDir?: string; error?: string }> => {
+    return (await window.webContents.executeJavaScript(
+      `window.onyk.voice.status('base').then(
+        (status) => ({ engine: status.engine, model: status.model, cacheDir: status.cacheDir }),
+        (error) => ({ error: String(error) })
+      )`
+    )) as { engine?: string; model?: string; cacheDir?: string; error?: string }
   }
 
   const capture = async (probe: RendererProbe): Promise<void> => {
     await saveScreenshot(screenshotPath)
     const views = await checkViews()
+    const voiceBridge = await checkVoiceBridge()
 
     const errorIssues = issues.filter((issue) => issue.level === 'error')
     const ok =
@@ -145,6 +164,11 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
       views.chat &&
       views.providers &&
       views.providerCards === 3 &&
+      views.voice &&
+      views.voiceMic &&
+      voiceBridge.engine === 'whisper-local' &&
+      Boolean(voiceBridge.cacheDir) &&
+      !voiceBridge.error &&
       errorIssues.length === 0
 
     finish(
@@ -154,10 +178,12 @@ export function attachSmokeTest(window: BrowserWindow, logger: Logger, outputDir
         screenshots: {
           deck: screenshotPath,
           chat: chatScreenshotPath,
-          providers: providersScreenshotPath
+          providers: providersScreenshotPath,
+          voice: voiceScreenshotPath
         },
         probe,
         views,
+        voiceBridge,
         issues
       },
       ok ? 0 : 1

@@ -11,7 +11,9 @@ import { ChatService } from './chat-service'
 import { ConversationStore } from './conversation-store'
 import { createSafeStorageCipher, CredentialVault } from './credential-vault'
 import { Logger } from './logger'
+import { PermissionBroker } from './permissions'
 import { ProviderService } from './provider-service'
+import { WhisperService } from './whisper-service'
 import { SettingsStore } from './settings-store'
 import { WindowStateStore } from './window-state-store'
 import { SystemMonitor } from './system'
@@ -40,6 +42,8 @@ let windowStateStore: WindowStateStore | undefined
 let systemMonitor: SystemMonitor | undefined
 let chatService: ChatService | undefined
 let conversationStore: ConversationStore | undefined
+let whisperService: WhisperService | undefined
+let permissionBroker: PermissionBroker | undefined
 
 process.on('uncaughtException', (error) => {
   if (logger) {
@@ -118,7 +122,30 @@ async function bootstrap(): Promise<void> {
   const monitor = new SystemMonitor()
   systemMonitor = monitor
 
-  hardenSession(session.defaultSession, isDev, rendererUrl)
+  const permissions = new PermissionBroker()
+  permissionBroker = permissions
+
+  const voice = new WhisperService({
+    cacheDir: paths.models,
+    logger: log,
+    emitProgress: (event) => {
+      const window = mainWindow
+      if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+      window.webContents.send(IPC.voiceProgress, event)
+    }
+  })
+  whisperService = voice
+
+  hardenSession(session.defaultSession, isDev, rendererUrl, {
+    isMicrophoneAllowed: () => permissions.isMicrophoneAllowed(),
+    isTrustedWebContents: (id) => {
+      const window = mainWindow
+      return Boolean(
+        window && !window.isDestroyed() && !window.webContents.isDestroyed() && window.webContents.id === id
+      )
+    },
+    isTrustedUrl: (url) => isTrustedRendererUrl(url, isDev, rendererUrl)
+  })
 
   registerIpc({
     getMainWindow: () => mainWindow,
@@ -126,6 +153,8 @@ async function bootstrap(): Promise<void> {
     system: monitor,
     providers,
     chat,
+    voice,
+    permissions,
     logger: log,
     paths,
     isDev,
@@ -231,4 +260,16 @@ app.on('before-quit', () => {
   windowStateStore?.flush()
   conversationStore?.flush()
   chatService?.cancelAll()
+  whisperService?.dispose()
+  permissionBroker?.revokeAll()
 })
+
+function isTrustedRendererUrl(url: string, dev: boolean, renderer: string | undefined): boolean {
+  try {
+    const parsed = new URL(url)
+    if (dev && renderer) return parsed.origin === new URL(renderer).origin
+    return parsed.protocol === 'file:'
+  } catch {
+    return false
+  }
+}
